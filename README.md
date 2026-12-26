@@ -57,15 +57,19 @@ file starts in dry-run mode).
 
 ## What it will and won't do
 
-- **It waits for proof.** 0 W only means death after the device has shown 30
-  minutes of non-zero standby. Until then nothing is switched. This protects
+- **It waits for proof.** 0 W only means death once the device has gone from at
+  least 30 minutes of non-zero standby back to on. Until then nothing is
+  switched. If a power-cycle doesn't help and the device later wakes up without
+  one, it probably wasn't dead, so it has to prove itself again. This is there for
   devices whose healthy standby is 0 W, which this tool cannot help.
 - **It tries once per death**, and at most three times in 24 hours. After that it
   tells you and stops.
 - **It leaves your plug alone.** If you switch the plug off, it stays off. The one
-  exception is during the five-minute cut, when it can't tell your "off" from its own.
+  exception is while a recovery is unfinished, when it can't tell your "off" from its own.
 - **It survives a restart.** A recovery interrupted by a crash or reboot is
   finished on the next start.
+- **It speaks up.** With a webhook set, you hear about deaths and recoveries, a
+  plug that has not answered for ten minutes, and a database it can't write.
 - **It has a failsafe.** The daemon times the cut itself, but it also asks the plug
   to switch back on five minutes later than planned, in case the daemon never
   returns. Turn this off with `recovery.failsafe: false`.
@@ -88,7 +92,7 @@ typo can't silently fall back to a default.
 | `timing.offSeconds` | `300` | How long the power is cut |
 | `timing.verifySeconds` | `180` | How long the device gets to come back |
 | `timing.settleSeconds` | `60` | How long a new state must last to count |
-| `timing.armAfterSeconds` | `1800` | Non-zero standby needed before acting |
+| `timing.armAfterSeconds` | `1800` | How long the proving standby must last |
 | `recovery.maxAttempts` | `1` | Power-cycles per death |
 | `recovery.maxPerDay` | `3` | Recoveries in any 24 hours |
 | `recovery.failsafe` | `true` | See above |
@@ -108,8 +112,10 @@ webhook, or `json` (the default) for Home Assistant and everything else.
 - Pulling the TV's cord out of the plug looks the same as death. The plug will be
   cycled once, which is harmless.
 - Shelly's documentation does not say what happens to the failsafe timer when the
-  daemon switches the plug on first. We assume it is cancelled. The daemon prints a
-  warning if a timer is still running while the plug is on.
+  daemon switches the plug on first. If it isn't cancelled, the plug turns off once
+  more, about five minutes after the recovery, and the daemon turns it straight back on.
+- After replacing the TV, give the new one a new `device` name, or it inherits the
+  old one's proof.
 
 ## Other ways to run the idea
 

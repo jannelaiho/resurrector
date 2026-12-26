@@ -19,11 +19,14 @@ function write(name: string, segments: Segment[]): void {
 }
 
 write('synthetic-standby-death', [
+  [40, 2, 0.3],
   [60, 86, 15],
   [120, 2, 0.3],
   [30, 0, 0],
 ]);
 write('synthetic-normal-evening', [
+  [40, 2, 0.3],
+  [10, 86, 15],
   [40, 2, 0.3],
   [30, 86, 15],
   [0.5, 30, 5], // input switch, dark screen
@@ -37,10 +40,10 @@ write('synthetic-normal-evening', [
   [5, 28, 3], // update
   [30, 2, 0.3],
 ]);
-write('synthetic-zero-standby', [
+// Panel maintenance long enough to pass for standby, three evenings in a row.
+const zeroStandbyEvening: Segment[] = [
   [60, 86, 15],
-  [8, 9, 3],
+  [35, 9, 3],
   [120, 0, 0],
-  [60, 86, 15],
-  [60, 0, 0],
-]);
+];
+write('synthetic-zero-standby', [...zeroStandbyEvening, ...zeroStandbyEvening, ...zeroStandbyEvening]);

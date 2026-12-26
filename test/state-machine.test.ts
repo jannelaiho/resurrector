@@ -43,8 +43,10 @@ class Rig {
   }
 }
 
-/** 40 minutes of standby arms it, then 0 W until the detector acts. */
-const died = (cfg: Partial<typeof base> = {}) => new Rig(cfg).feed(40, 2).feed(2.25, 0);
+/** A long standby followed by ON arms it. Then 40 minutes of standby. */
+const armed = (cfg: Partial<typeof base> = {}) => new Rig(cfg).feed(40, 2).feed(5, 86).feed(40, 2);
+/** ... and 0 W until the detector acts. */
+const died = (cfg: Partial<typeof base> = {}) => armed(cfg).feed(2.25, 0);
 
 function replay(file: string, cfg: Partial<typeof base>): Rig {
   const rig = new Rig(cfg);
@@ -63,8 +65,8 @@ test('synthetic trace: a standby death is found once, with its standby time', ()
   assert.deepEqual(rig.switches, []);
   const i = rig.lastIncident!;
   assert.equal(i.outcome, 'dry_run');
-  assert.equal(i.deadSince, 180 * MIN);
-  assert.equal(i.detectedAt, 182 * MIN);
+  assert.equal(i.deadSince, 220 * MIN);
+  assert.equal(i.detectedAt, 222 * MIN);
   assert.equal(i.stateBefore, 'STANDBY');
   assert.equal(i.deadSince - i.stateBeforeSince!, 120 * MIN);
 });
@@ -128,7 +130,9 @@ test('maxAttempts allows a second cycle', () => {
 
 test('a power blip during verification is not a recovery', () => {
   const rig = died().feed(5.25, 0, false);
-  rig.sample(20);
+  rig.sample(0);
+  rig.feed(0.75, 20);
+  assert.equal(rig.state.phase, 'RECOVERING');
   rig.feed(10, 0);
   assert.deepEqual(rig.events, ['death', 'failed']);
 });
@@ -142,7 +146,7 @@ test('daily limit', () => {
 });
 
 test('plug switched off by someone is left alone', () => {
-  const rig = new Rig().feed(40, 2).feed(600, 0, false);
+  const rig = armed().feed(600, 0, false);
   assert.equal(rig.state.phase, 'PLUG_OFF');
   assert.deepEqual(rig.effects, []);
 });
@@ -164,7 +168,7 @@ test('device that wakes up before the cut is not cut', () => {
 });
 
 test('time without samples does not count towards death', () => {
-  const rig = new Rig().feed(40, 2);
+  const rig = armed();
   rig.sample(0);
   rig.at += 30 * MIN;
   rig.sample(0);
@@ -175,8 +179,8 @@ test('time without samples does not count towards death', () => {
 });
 
 test('short bumps do not reset the time in standby', () => {
-  const rig = new Rig().feed(40, 2).feed(0.5, 25).feed(20, 2).feed(1, 0).feed(20, 2).feed(2.25, 0);
-  assert.equal(rig.lastIncident!.stateBeforeSince, 0);
+  const rig = armed().feed(0.5, 25).feed(20, 2).feed(1, 0).feed(20, 2).feed(2.25, 0);
+  assert.equal(rig.lastIncident!.stateBeforeSince, 45 * MIN);
 });
 
 test('clock set back while the plug is off: waits the full delay again, not longer', () => {
@@ -193,7 +197,7 @@ test('resume: live continues a recovery, dry run drops it', () => {
   assert.ok(resume(state, false, 1).state.recovery);
   const dry = resume(state, true, 1);
   assert.equal(dry.state.recovery, null);
-  assert.equal(dry.effects.length, 1);
+  assert.deepEqual(dry.effects.map((e) => e.type), ['incident', 'notify']);
 });
 
 test('resume: a death only seen in a dry run gets a real attempt', () => {
@@ -201,6 +205,112 @@ test('resume: a death only seen in a dry run gets a real attempt', () => {
   assert.deepEqual(rig.switches, []);
   rig.cfg = base;
   rig.state = resume(rig.state, false, rig.at).state;
+  const seen = rig.lastIncident!;
   rig.feed(2.25, 0);
   assert.deepEqual(rig.switches, [false]);
+  assert.deepEqual(rig.lastIncident, { ...seen, attempts: 1, outcome: 'recovering' }, 'still the same death');
+});
+
+test('a death only seen in a dry run is closed if the device wakes up instead', () => {
+  const rig = died({ dryRun: true });
+  rig.cfg = base;
+  rig.state = resume(rig.state, false, rig.at).state;
+  rig.feed(2, 2);
+  assert.equal(rig.lastIncident!.outcome, 'dry_run');
+  assert.notEqual(rig.lastIncident!.revivedAt, null);
+  assert.equal(rig.state.retry, null);
+});
+
+test('0 W that follows the first standby proves nothing', () => {
+  const rig = new Rig().feed(40, 2).feed(60, 0);
+  assert.deepEqual(rig.switches, []);
+  assert.deepEqual(rig.events, ['not_armed']);
+});
+
+test('a short bump out of standby does not arm', () => {
+  const rig = new Rig().feed(40, 2).feed(0.5, 25).feed(5, 2).feed(60, 0);
+  assert.equal(rig.state.armedAt, null);
+  assert.deepEqual(rig.switches, []);
+});
+
+test('a gap interrupts the standby that arms', () => {
+  const rig = new Rig().feed(20, 2);
+  rig.at += 30 * MIN;
+  rig.feed(20, 2).feed(5, 86);
+  assert.equal(rig.state.armedAt, null);
+});
+
+test('a failed cycle followed by waking up unaided disarms', () => {
+  const rig = died().feed(5.25, 0, false).feed(60, 0).feed(60, 86).feed(120, 0);
+  assert.deepEqual(rig.switches, [false, true]);
+  assert.deepEqual(rig.events, ['death', 'failed', 'false_alarm', 'not_armed']);
+});
+
+test('a failed cycle followed by a manual power-cycle stays armed', () => {
+  const rig = died().feed(5.25, 0, false).feed(10, 0).feed(10, 0, false).feed(5, 2);
+  assert.notEqual(rig.state.armedAt, null);
+  assert.ok(!rig.events.includes('false_alarm'));
+});
+
+test('raising the dead threshold disarms', () => {
+  const rig = armed();
+  rig.cfg = { ...base, deadBelowWatts: 3 };
+  rig.feed(60, 2);
+  assert.deepEqual(rig.switches, []);
+  assert.equal(rig.state.armedAt, null);
+});
+
+test('a cut that never reached the plug needs new proof after a gap', () => {
+  const rig = died();
+  rig.at += 600 * MIN;
+  rig.sample(0);
+  assert.deepEqual(rig.switches, [false]);
+  rig.feed(2, 0);
+  assert.deepEqual(rig.switches, [false, false]);
+});
+
+test('verification starts over after a gap', () => {
+  const rig = died({ maxAttempts: 2 }).feed(5.25, 0, false);
+  rig.sample(0);
+  rig.at += 60 * MIN;
+  rig.feed(2, 0);
+  assert.deepEqual(rig.switches, [false, true]);
+  rig.feed(1.25, 0);
+  assert.deepEqual(rig.switches, [false, true, false]);
+});
+
+test('two 0 W readings are not enough, however far apart', () => {
+  const rig = armed({ maxGapMs: 120_000 });
+  rig.sample(0);
+  rig.at += 105_000;
+  rig.sample(0);
+  assert.deepEqual(rig.switches, []);
+  rig.sample(0);
+  assert.deepEqual(rig.switches, [false]);
+});
+
+test('time in standby is unknown if its start was not seen', () => {
+  const rig = armed();
+  rig.at += 5 * 24 * 60 * MIN;
+  rig.feed(40, 2).feed(2.25, 0);
+  assert.equal(rig.lastIncident!.stateBefore, 'STANDBY');
+  assert.equal(rig.lastIncident!.stateBeforeSince, null);
+});
+
+test('the daily limit expires', () => {
+  const rig = died({ maxPerDay: 1 }).feed(5.25, 0, false).feed(24 * 60, 2).feed(2.25, 0);
+  assert.deepEqual(rig.switches, [false, true, false]);
+});
+
+test('an "off" when the failsafe timer is due is undone, any other is respected', () => {
+  const rig = died();
+  const cutAt = rig.at - 15_000;
+  rig.feed(5.25, 0, false).feed(4, 2);
+  assert.equal(rig.state.phase, 'STANDBY');
+  rig.at = cutAt + 600_000;
+  rig.sample(0, false);
+  assert.deepEqual(rig.switches, [false, true, true]);
+  rig.feed(5, 2).feed(60, 0, false);
+  assert.deepEqual(rig.switches, [false, true, true]);
+  assert.equal(rig.state.phase, 'PLUG_OFF');
 });

@@ -22,6 +22,8 @@ export interface DeviceInfo {
   firmware: string;
 }
 
+export const REQUEST_TIMEOUT_SECONDS = 5;
+
 const sha256 = (s: string) => createHash('sha256').update(s).digest('hex');
 
 /** RFC 7616 digest with qop=auth, the only scheme Shelly devices use. */
@@ -61,7 +63,7 @@ export class ShellyPlug implements Plug {
     this.#host = opts.host;
     this.#switchId = opts.switchId;
     this.#password = opts.password;
-    this.#timeoutMs = opts.timeoutMs ?? 5000;
+    this.#timeoutMs = opts.timeoutMs ?? REQUEST_TIMEOUT_SECONDS * 1000;
   }
 
   async getStatus(): Promise<PlugStatus> {

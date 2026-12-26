@@ -32,6 +32,7 @@ for (const [yaml, message] of [
   ['plug: { host: p }\nthresholds: { onAboveWatts: 0.2 }', /must be higher/],
   ['plug: { host: p }\nnotify: { url: nope }', /notify.url/],
   ['plug: { host: p }\nnotify: { url: "http://x", format: xml }', /notify.format/],
+  ['plug: { host: p }\nnotify: { url: "http://me:pw@x/" }', /username or password/],
   ['plug: [1]', /plug must be a mapping/],
   ['plug: {', /not valid YAML/],
 ] as const) {

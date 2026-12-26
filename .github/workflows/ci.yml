@@ -20,3 +20,9 @@ jobs:
       - run: npm ci
       - run: npm run check
       - run: node dist/cli.js --help
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t resurrector .
+      - run: docker run --rm resurrector --help

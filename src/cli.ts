@@ -65,6 +65,10 @@ async function check(config: Config, seconds: number): Promise<void> {
 
   const settings = await plug.getSwitchConfig();
   if (settings.auto_off === true) console.log('WARNING: the plug has auto-off enabled, which will cut the power by itself.');
+  const autoOn = settings.auto_on_delay;
+  if (settings.auto_on === true && typeof autoOn === 'number' && autoOn < config.timing.offSeconds) {
+    console.log(`WARNING: the plug has auto-on after ${autoOn}s, which will end the power cut early.`);
+  }
   if (settings.initial_state === 'off') {
     console.log('WARNING: the plug stays off after a power failure. Set its power-on default to "on" in the Shelly app.');
   }

@@ -41,6 +41,8 @@ export interface Incident {
 
 export interface Recovery {
   step: 'cut' | 'wait' | 'verify';
+  /** We lost sight of the device before the cut, so its death must be proven again. */
+  needsProof: boolean;
   offSince: number | null;
   onSince: number | null;
   aliveSince: number | null;
@@ -50,18 +52,32 @@ export interface MachineState {
   phase: Phase;
   since: number;
   lastSampleAt: number | null;
-  /** Last settled live state, kept through DEAD_SUSPECT. */
-  alive: { state: AliveState; since: number } | null;
+  /** Last settled live state, kept through DEAD_SUSPECT. `since` is null if we did not see it start. */
+  alive: { state: AliveState; since: number | null } | null;
   candidate: { state: AliveState; since: number } | null;
   zeroSince: number | null;
+  zeroCount: number;
   /** Start of the current unbroken run of standby samples. */
   standbyRunSince: number | null;
-  /** Set once the device has proven that its healthy standby is above 0 W. */
+  /** A long enough standby run was seen, and it has not dropped to 0 W since. */
+  standbyProven: boolean;
+  /**
+   * Set once the device has gone from a long non-zero standby back to ON. Until
+   * then a device that sinks from a warm standby to 0 W could be healthy.
+   */
   armedAt: number | null;
+  /** The dead threshold that arming was proven against. */
+  armedWatts: number;
   unarmedNotified: boolean;
   recovery: Recovery | null;
   /** Open until the device draws power again. */
   incident: Incident | null;
+  /** Someone switched the plug off since the incident was opened. */
+  plugCycled: boolean;
+  /** A death seen in a dry run, waiting for a live attempt. */
+  retry: Incident | null;
+  /** When the plug's failsafe timer from our last "off" is due. */
+  failsafeAt: number | null;
   /** Start times of recent recoveries, for the daily limit. */
   recoveries: number[];
 }
@@ -82,12 +98,14 @@ export interface MachineConfig {
   armAfterMs: number;
   /** A longer hole than this between samples breaks "continuously". */
   maxGapMs: number;
+  /** Delay of the plug's own switch-on timer after "off", or null if not used. */
+  failsafeMs: number | null;
   maxAttempts: number;
   maxPerDay: number;
   dryRun: boolean;
 }
 
-export type NotifyEvent = 'death' | 'recovered' | 'failed' | 'self_recovered' | 'interrupted' | 'not_armed';
+export type NotifyEvent = 'death' | 'recovered' | 'failed' | 'self_recovered' | 'interrupted' | 'not_armed' | 'false_alarm' | 'abandoned';
 
 export type Effect =
   | { type: 'switch'; on: boolean }
@@ -100,6 +118,10 @@ export interface StepResult {
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+/** After this long without samples, the device may have been through anything. */
+const LOST_TRACK_MS = 60 * 60 * 1000;
+/** Two readings are too few to call something dead, however far apart they are. */
+const MIN_ZERO_SAMPLES = 3;
 
 export function initialState(at: number): MachineState {
   return {
@@ -109,11 +131,17 @@ export function initialState(at: number): MachineState {
     alive: null,
     candidate: null,
     zeroSince: null,
+    zeroCount: 0,
     standbyRunSince: null,
+    standbyProven: false,
     armedAt: null,
+    armedWatts: 0,
     unarmedNotified: false,
     recovery: null,
     incident: null,
+    plugCycled: false,
+    retry: null,
+    failsafeAt: null,
     recoveries: [],
   };
 }
@@ -131,13 +159,16 @@ export function resume(saved: MachineState, dryRun: boolean, at: number): StepRe
   if (abandonRecovery || retryDryRun) {
     if (abandonRecovery && s.incident) {
       s.incident.outcome = 'interrupted';
-      effects.push({ type: 'incident', incident: { ...s.incident } });
+      emitIncident(s, effects);
+      emitNotify(s, 'abandoned', effects);
     }
+    if (retryDryRun) s.retry = s.incident;
     s.recovery = null;
     s.incident = null;
-    s.zeroSince = null;
+    clearZero(s);
     enter(s, 'UNKNOWN', at);
   }
+  if (dryRun) s.failsafeAt = null;
   return { state: s, effects };
 }
 
@@ -149,13 +180,26 @@ export function step(prev: MachineState, sample: Sample, cfg: MachineConfig): St
   if (elapsed < 0 || elapsed > cfg.maxGapMs) {
     // We did not see what happened in between, so no "continuously" timer survives.
     s.candidate = null;
-    s.zeroSince = null;
+    clearZero(s);
     s.standbyRunSince = null;
-    if (s.recovery) s.recovery.aliveSince = null;
+    s.standbyProven = false;
+    if (s.recovery) {
+      s.recovery.aliveSince = null;
+      if (s.recovery.step === 'cut') s.recovery.needsProof = true;
+      if (s.recovery.step === 'verify') s.recovery.onSince = sample.at;
+    }
+  }
+  if (elapsed > LOST_TRACK_MS && s.alive) {
+    s.alive = null;
+    enter(s, 'UNKNOWN', sample.at);
   }
   s.lastSampleAt = sample.at;
 
-  if (s.recovery) stepRecovery(s, s.recovery, sample, cfg, effects);
+  // Proof against a lower threshold says nothing about readings above it.
+  if (s.armedAt !== null && s.armedWatts < cfg.deadBelowWatts) disarm(s);
+
+  if (failsafeMisfired(s, sample, cfg)) effects.push({ type: 'switch', on: true });
+  else if (s.recovery) stepRecovery(s, s.recovery, sample, cfg, effects);
   else if (!sample.output) stepPlugOff(s, sample);
   else if (sample.watts >= cfg.deadBelowWatts) stepAlive(s, sample, cfg, effects);
   else stepZero(s, sample, cfg, effects);
@@ -167,6 +211,38 @@ function enter(s: MachineState, phase: Phase, at: number): void {
   if (s.phase === phase) return;
   s.phase = phase;
   s.since = at;
+}
+
+function clearZero(s: MachineState): void {
+  s.zeroSince = null;
+  s.zeroCount = 0;
+}
+
+function disarm(s: MachineState): void {
+  s.armedAt = null;
+  s.standbyRunSince = null;
+  s.standbyProven = false;
+  s.unarmedNotified = false;
+}
+
+/** Counts this 0 W sample, and says whether there is now enough proof of death. */
+function provenDead(s: MachineState, at: number, cfg: MachineConfig): boolean {
+  s.zeroSince ??= at;
+  s.zeroCount += 1;
+  return at - s.zeroSince >= cfg.deadForMs && s.zeroCount >= MIN_ZERO_SAMPLES;
+}
+
+/**
+ * Shelly does not document whether switching on cancels the failsafe timer. If
+ * it does not, the timer turns the plug off again when it is due. An "off" at
+ * exactly that moment is ours to undo, not a person's wish.
+ */
+function failsafeMisfired(s: MachineState, { at, output }: Sample, cfg: MachineConfig): boolean {
+  // PLUG_OFF: it was already off before the timer was due, so that was a person.
+  if (output || s.failsafeAt === null || s.phase === 'PLUG_OFF') return false;
+  if (s.recovery && s.recovery.step !== 'verify') return false;
+  // The plug counts from when it got the command, which is a moment later than we do.
+  return at >= s.failsafeAt - 5_000 && at <= s.failsafeAt + cfg.maxGapMs + 30_000;
 }
 
 function emitIncident(s: MachineState, effects: Effect[]): void {
@@ -184,20 +260,22 @@ function classify(watts: number, cfg: MachineConfig): AliveState {
 function stepPlugOff(s: MachineState, { at }: Sample): void {
   s.alive = null;
   s.candidate = null;
-  s.zeroSince = null;
+  clearZero(s);
   s.standbyRunSince = null;
+  s.standbyProven = false;
+  if (s.incident) s.plugCycled = true;
   enter(s, 'PLUG_OFF', at);
 }
 
 function stepAlive(s: MachineState, { at, watts }: Sample, cfg: MachineConfig, effects: Effect[]): void {
   const kind = classify(watts, cfg);
-  s.zeroSince = null;
+  clearZero(s);
 
   // A dip that did not last: carry on where we were.
   if (s.phase === 'DEAD_SUSPECT') {
     if (s.alive) {
       s.phase = s.alive.state;
-      s.since = s.alive.since;
+      s.since = s.alive.since ?? at;
     } else {
       enter(s, 'UNKNOWN', at);
     }
@@ -208,12 +286,8 @@ function stepAlive(s: MachineState, { at, watts }: Sample, cfg: MachineConfig, e
   } else {
     if (s.candidate?.state !== kind) s.candidate = { state: kind, since: at };
     if (at - s.candidate.since >= cfg.settleMs) {
-      if (s.incident) {
-        s.incident.revivedAt = s.candidate.since;
-        emitIncident(s, effects);
-        s.incident = null;
-      }
-      s.alive = s.candidate;
+      closeIncident(s, s.candidate.since, effects);
+      s.alive = { state: kind, since: s.phase === 'UNKNOWN' ? null : s.candidate.since };
       s.phase = kind;
       s.since = s.candidate.since;
       s.candidate = null;
@@ -222,15 +296,36 @@ function stepAlive(s: MachineState, { at, watts }: Sample, cfg: MachineConfig, e
 
   if (kind === 'STANDBY') {
     s.standbyRunSince ??= at;
-    if (s.armedAt === null && at - s.standbyRunSince >= cfg.armAfterMs) s.armedAt = at;
+    if (at - s.standbyRunSince >= cfg.armAfterMs) s.standbyProven = true;
   } else {
     s.standbyRunSince = null;
+    if (s.phase === 'ON' && s.standbyProven && s.armedAt === null) {
+      s.armedAt = at;
+      s.armedWatts = cfg.deadBelowWatts;
+    }
   }
+}
+
+/** The device draws power again after a death we could not fix, or did not try to. */
+function closeIncident(s: MachineState, revivedAt: number, effects: Effect[]): void {
+  s.incident ??= s.retry;
+  s.retry = null;
+  if (!s.incident) return;
+  s.incident.revivedAt = revivedAt;
+  emitIncident(s, effects);
+  // Our power-cycle did nothing, and then it woke up without one. It was
+  // probably never dead, so 0 W can't be trusted until it has proven itself again.
+  if (s.incident.outcome === 'failed' && !s.plugCycled) {
+    emitNotify(s, 'false_alarm', effects);
+    disarm(s);
+  }
+  s.incident = null;
 }
 
 function stepZero(s: MachineState, { at }: Sample, cfg: MachineConfig, effects: Effect[]): void {
   s.candidate = null;
   s.standbyRunSince = null;
+  s.standbyProven = false;
 
   // This death has already been dealt with. Do not start over.
   if (s.incident) {
@@ -238,9 +333,8 @@ function stepZero(s: MachineState, { at }: Sample, cfg: MachineConfig, effects: 
     return;
   }
 
-  s.zeroSince ??= at;
   enter(s, 'DEAD_SUSPECT', at);
-  if (at - s.zeroSince < cfg.deadForMs) return;
+  if (!provenDead(s, at, cfg)) return;
 
   // A device whose healthy standby is 0 W looks exactly like a dead one. Until
   // this one has shown a non-zero standby, 0 W proves nothing.
@@ -255,14 +349,18 @@ function stepZero(s: MachineState, { at }: Sample, cfg: MachineConfig, effects: 
   s.recoveries = s.recoveries.filter((t) => at - t < DAY_MS);
   s.incident = {
     detectedAt: at,
-    deadSince: s.zeroSince,
+    deadSince: s.zeroSince ?? at,
     stateBefore: s.alive?.state ?? null,
     stateBeforeSince: s.alive?.since ?? null,
     attempts: 0,
     outcome: 'recovering',
     revivedAt: null,
+    // The same death, now with a real attempt.
+    ...(s.retry && { ...s.retry, outcome: 'recovering' }),
   };
-  s.zeroSince = null;
+  s.retry = null;
+  s.plugCycled = false;
+  clearZero(s);
   s.alive = null;
 
   if (cfg.dryRun || s.recoveries.length >= cfg.maxPerDay) {
@@ -271,16 +369,21 @@ function stepZero(s: MachineState, { at }: Sample, cfg: MachineConfig, effects: 
     emitIncident(s, effects);
   } else {
     s.recoveries.push(at);
-    startAttempt(s, at, effects);
+    startAttempt(s, at, cfg, effects);
   }
   emitNotify(s, 'death', effects);
 }
 
-function startAttempt(s: MachineState, at: number, effects: Effect[]): void {
+function startAttempt(s: MachineState, at: number, cfg: MachineConfig, effects: Effect[]): void {
   if (s.incident) s.incident.attempts += 1;
-  s.recovery = { step: 'cut', offSince: null, onSince: null, aliveSince: null };
+  s.recovery = { step: 'cut', needsProof: false, offSince: null, onSince: null, aliveSince: null };
   enter(s, 'RECOVERING', at);
   emitIncident(s, effects);
+  cut(s, at, cfg, effects);
+}
+
+function cut(s: MachineState, at: number, cfg: MachineConfig, effects: Effect[]): void {
+  s.failsafeAt = cfg.failsafeMs === null ? null : at + cfg.failsafeMs;
   effects.push({ type: 'switch', on: false });
 }
 
@@ -312,8 +415,10 @@ function stepRecovery(
         s.incident = null;
         enter(s, 'UNKNOWN', at);
         stepAlive(s, sample, cfg, effects);
-      } else {
-        effects.push({ type: 'switch', on: false });
+      } else if (!r.needsProof || provenDead(s, at, cfg)) {
+        r.needsProof = false;
+        clearZero(s);
+        cut(s, at, cfg, effects);
       }
       return;
 
@@ -352,7 +457,7 @@ function stepRecovery(
       if (r.onSince === null || r.onSince > at) r.onSince = at;
       if (at - r.onSince < cfg.verifyMs) return;
       if (s.incident && s.incident.attempts < cfg.maxAttempts) {
-        startAttempt(s, at, effects);
+        startAttempt(s, at, cfg, effects);
         return;
       }
       finish(s, 'failed', 'failed', effects);

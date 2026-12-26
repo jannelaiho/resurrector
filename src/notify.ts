@@ -1,7 +1,9 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { Config } from './config.ts';
 import { duration, standbyBeforeDeath } from './report.ts';
-import type { Incident, NotifyEvent } from './state-machine.ts';
+import type { Incident, NotifyEvent as DetectorEvent } from './state-machine.ts';
+
+export type NotifyEvent = DetectorEvent | 'unreachable' | 'reachable' | 'not_saving';
 
 export interface Notification {
   event: NotifyEvent;
@@ -33,6 +35,19 @@ export function describe(n: Notification, offSeconds: number): string {
         `${device} draws 0 W, but it has never been seen in a non-zero standby, ` +
         `so this may be normal. Nothing will be switched until it has been.`
       );
+    case 'false_alarm':
+      return (
+        `${device} came back without a power-cycle after the last one did not help, so it may not have been dead. ` +
+        `Nothing will be switched until it has shown a long non-zero standby again.`
+      );
+    case 'abandoned':
+      return `A recovery of ${device} was under way, but this is a dry run. The plug may be off; switch it on yourself.`;
+    case 'unreachable':
+      return `The plug for ${device} is not answering, so nobody is watching it.`;
+    case 'reachable':
+      return `The plug for ${device} is answering again.`;
+    case 'not_saving':
+      return `Cannot write the database, so no power will be cut for ${device} until that is fixed.`;
   }
 }
 
