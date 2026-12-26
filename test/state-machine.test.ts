@@ -479,6 +479,17 @@ test('a plug that comes back after refusing for long is asked again before givin
   assert.equal(rig.switches.at(-1), true);
 });
 
+test('a plug that vanishes after every "off" is not switched forever', () => {
+  const rig = armed();
+  for (let i = 0; i < 100; i++) {
+    const sent = rig.switches.length;
+    for (let j = 0; j < 20 && rig.switches.length === sent; j++) rig.sample(0);
+    rig.at += 11 * MIN;
+  }
+  assert.deepEqual(rig.switches, [false, false, false, false]);
+  assert.deepEqual(rig.events, ['death', 'cut_failed']);
+});
+
 test('slow polling still gets three tries', () => {
   const rig = armed({ maxGapMs: 30 * MIN });
   for (let i = 0; i < 20; i++) {

@@ -46,6 +46,8 @@ export interface Recovery {
   /** "Off" commands sent in this step, and for how long we have watched them do nothing. */
   cuts?: number;
   ignoredMs?: number;
+  /** Times we lost sight of the plug and started over. It may have cut the power meanwhile. */
+  restarts?: number;
   offSince: number | null;
   onSince: number | null;
   aliveSince: number | null;
@@ -131,6 +133,7 @@ const LOST_TRACK_MS = 60 * 60 * 1000;
 const MIN_ZERO_SAMPLES = 3;
 const GIVE_UP_CUT_MS = 10 * 60 * 1000;
 const MIN_CUTS = 3;
+const MAX_CUT_RESTARTS = 3;
 const FAILSAFE_GRACE_MS = 30_000;
 
 export function initialState(at: number): MachineState {
@@ -203,7 +206,10 @@ export function step(prev: MachineState, sample: Sample, cfg: MachineConfig): St
     s.standbyProven = false;
     if (s.recovery) {
       s.recovery.aliveSince = null;
-      if (s.recovery.step === 'cut') s.recovery.needsProof = true;
+      if (s.recovery.step === 'cut' && !s.recovery.needsProof) {
+        s.recovery.needsProof = true;
+        s.recovery.restarts = (s.recovery.restarts ?? 0) + 1;
+      }
       if (s.recovery.step === 'verify') s.recovery.onSince = sample.at;
     }
   }
@@ -446,7 +452,10 @@ function stepRecovery(
         s.incident = null;
         enter(s, 'UNKNOWN', at);
         stepAlive(s, sample, cfg, effects);
-      } else if (!r.needsProof && (r.cuts ?? 0) >= MIN_CUTS && (r.ignoredMs ?? 0) >= GIVE_UP_CUT_MS) {
+      } else if (
+        (r.restarts ?? 0) > MAX_CUT_RESTARTS ||
+        (!r.needsProof && (r.cuts ?? 0) >= MIN_CUTS && (r.ignoredMs ?? 0) >= GIVE_UP_CUT_MS)
+      ) {
         // Either the plug refuses, or something else keeps switching it back on.
         finish(s, 'failed', 'cut_failed', effects);
         enter(s, 'DEAD_CONFIRMED', at);
