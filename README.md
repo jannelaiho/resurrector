@@ -1,0 +1,128 @@
+# TV Resurrector
+
+My LG OLED dies in standby about once a week. Red light, then nothing: remote
+dead, button dead. Five minutes unplugged brings it back. So I taught a €24
+smart plug to notice and do it for me.
+
+Ordinary power watchdogs assume a device should always draw plenty of power.
+A TV should not: healthy standby is about 2 W. Death is 0 W while the plug is on.
+This tool knows the difference.
+
+```mermaid
+stateDiagram-v2
+    ON --> STANDBY: about 2 W
+    STANDBY --> ON: about 86 W
+    ON --> DEAD_SUSPECT: 0 W
+    STANDBY --> DEAD_SUSPECT: 0 W
+    DEAD_SUSPECT --> STANDBY: draws power again
+    DEAD_SUSPECT --> RECOVERING: 0 W for 2 minutes
+    RECOVERING --> STANDBY: off 5 minutes, on, alive
+    RECOVERING --> DEAD_CONFIRMED: still 0 W
+    DEAD_CONFIRMED --> STANDBY: a person fixed it
+```
+
+> **Status: 0.1, not yet proven on a real TV.** It is tested against a simulated
+> plug and synthetic watt traces. Start with `--dry-run`.
+
+## Quickstart
+
+You need Node 22.18 or newer on a machine that is always on, and a Shelly plug
+with power metering, Gen2 or newer, on the same network. No cloud account is
+needed, and Matter can stay enabled.
+
+```sh
+git clone https://github.com/jannelaiho/resurrector && cd resurrector
+npm ci && npm run build
+cp examples/lg-oled-cx.yaml resurrector.yaml   # set plug.host
+
+node dist/cli.js check           # with the TV in standby
+node dist/cli.js run --dry-run   # logs deaths, never touches the plug
+```
+
+After a week, look at `node dist/cli.js log`. If every entry was a real death,
+drop `--dry-run`.
+
+To keep it running, use [the systemd unit](examples/resurrector.service) or
+`docker compose up -d` (config goes in `data/resurrector.yaml`; the compose
+file starts in dry-run mode).
+
+## Commands
+
+| Command | What it does |
+| --- | --- |
+| `run [--dry-run]` | Watches the device and revives it |
+| `check [--seconds N]` | Reads the plug and warns about settings or wattages that will cause trouble |
+| `log [--limit N] [--json]` | Lists deaths, time in standby before each one, and this month against last |
+| `trace ID` | Prints the watts recorded around a death as CSV |
+
+## What it will and won't do
+
+- **It waits for proof.** 0 W only means death after the device has shown 30
+  minutes of non-zero standby. Until then nothing is switched. This protects
+  devices whose healthy standby is 0 W, which this tool cannot help.
+- **It tries once per death**, and at most three times in 24 hours. After that it
+  tells you and stops.
+- **It leaves your plug alone.** If you switch the plug off, it stays off. The one
+  exception is during the five-minute cut, when it can't tell your "off" from its own.
+- **It survives a restart.** A recovery interrupted by a crash or reboot is
+  finished on the next start.
+- **It has a failsafe.** The daemon times the cut itself, but it also asks the plug
+  to switch back on five minutes later than planned, in case the daemon never
+  returns. Turn this off with `recovery.failsafe: false`.
+
+## Configuration
+
+YAML or JSON. Only `plug.host` is required. Unknown settings are rejected, so a
+typo can't silently fall back to a default.
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `device` | `device` | Name used in the log and notifications |
+| `plug.host` | | IP address or hostname |
+| `plug.switchId` | `0` | Which output, for devices with several |
+| `plug.password` | | Or set `RESURRECTOR_PLUG_PASSWORD` |
+| `thresholds.deadBelowWatts` | `0.5` | Below this counts as dead |
+| `thresholds.onAboveWatts` | `15` | From this up counts as on |
+| `timing.pollSeconds` | `15` | |
+| `timing.deadForSeconds` | `120` | How long 0 W must last |
+| `timing.offSeconds` | `300` | How long the power is cut |
+| `timing.verifySeconds` | `180` | How long the device gets to come back |
+| `timing.settleSeconds` | `60` | How long a new state must last to count |
+| `timing.armAfterSeconds` | `1800` | Non-zero standby needed before acting |
+| `recovery.maxAttempts` | `1` | Power-cycles per death |
+| `recovery.maxPerDay` | `3` | Recoveries in any 24 hours |
+| `recovery.failsafe` | `true` | See above |
+| `notify.url`, `notify.format` | | Webhook, see below |
+| `database` | `resurrector.db` | Relative to the config file |
+| `traceDays` | `14` | How long watt samples are kept |
+
+`notify.format` is `text` for [ntfy](https://ntfy.sh), `discord` for a Discord
+webhook, or `json` (the default) for Home Assistant and everything else.
+
+## Honesty section
+
+- Power-cycling is a workaround, not a repair.
+- Don't use a plug to cut an OLED's power every night. It needs real standby time
+  to run its pixel compensation. This tool only cuts power to a TV that is already
+  drawing nothing.
+- Pulling the TV's cord out of the plug looks the same as death. The plug will be
+  cycled once, which is harmless.
+- Shelly's documentation does not say what happens to the failsafe timer when the
+  daemon switches the plug on first. We assume it is cancelled. The daemon prints a
+  warning if a timer is still running while the plug is on.
+
+## Other ways to run the idea
+
+Neither of these is built.
+
+- **Cloudflare Worker** driven by Shelly's cloud. Needs no hardware, but depends on the cloud.
+- **Script on the plug itself.** The neatest option, but the Plug M Gen3 only runs
+  scripts with Matter disabled, which means losing Apple Home.
+
+## Development
+
+`npm test`, `npm run typecheck`. The detector in `src/state-machine.ts` is a pure
+function, and `test/fake-plug.ts` simulates a Shelly with a dying TV behind it. A
+recorded real death is very welcome: see [test/traces](test/traces/README.md).
+
+MIT licence.

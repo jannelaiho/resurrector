@@ -1,0 +1,30 @@
+{
+  "name": "resurrector",
+  "version": "0.1.0",
+  "description": "Notices when a device has died in standby and revives it with a safe smart-plug power-cycle",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "resurrector": "dist/cli.js"
+  },
+  "files": [
+    "dist",
+    "examples"
+  ],
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json && chmod +x dist/cli.js",
+    "typecheck": "tsc --noEmit",
+    "test": "node --disable-warning=ExperimentalWarning --test \"test/*.test.ts\""
+  },
+  "dependencies": {
+    "yaml": "^2.9.1"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "typescript": "^7.1.2"
+  }
+}
