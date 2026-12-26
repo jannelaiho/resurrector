@@ -10,10 +10,11 @@ import {
   BROKEN_MAIN,
   badAuthors,
   checkProblems,
-  closedIssue,
+  closedIssues,
   creditsAi,
   findingProblems,
   gate,
+  isBrokenMain,
   latestVerdict,
   type PullFacts,
   parseVerdict,
@@ -62,6 +63,8 @@ test('gate: a review survives a commit that only takes in main', () => {
 
 test('gate: the fix for a broken main may merge', () => {
   assert.deepEqual(gate({ ...ready, brokenMain: 3 }), []);
+  const body = 'Closes #1\nCloses #9\n';
+  assert.deepEqual(gate({ ...ready, body, brokenMain: 9 }), []);
 });
 
 test('gate: "blocking" further down in a finding is just a word', () => {
@@ -112,6 +115,13 @@ test('the change id survives a merge with main, but not an edit', (t) => {
     changeId(commit(['new', 'top', ...lines.with(20, `// x\rindex = 0; ${code}`)]));
   assert.notEqual(hidden('safe()'), hidden('cutPower()'));
   assert.notEqual(changeId(commit(['new', 'top', ...lines.with(20, 'other')])), id);
+});
+
+test('only the issue that the workflow opened says that main is broken', () => {
+  const issue = { title: BROKEN_MAIN.title, user: { login: BROKEN_MAIN.author } };
+  assert.ok(isBrokenMain(issue));
+  assert.ok(!isBrokenMain({ ...issue, user: { login: 'someone' } }));
+  assert.ok(!isBrokenMain({ ...issue, title: 'Another' }));
 });
 
 test('the workflow and ship-pr agree on what a broken main is called', () => {
@@ -266,8 +276,8 @@ test('credits for an AI are noticed, but not its name in a sentence', () => {
 });
 
 test('the issue is named on its own line, not in a comment', () => {
-  assert.equal(closedIssue('Intro\nCloses #12\n'), 12);
-  assert.equal(closedIssue('<!--\nCloses #12\n-->'), null);
+  assert.deepEqual(closedIssues('Intro\nCloses #12\nCloses #13\n'), [12, 13]);
+  assert.deepEqual(closedIssues('<!--\nCloses #12\n-->'), []);
 });
 
 test('templates: missing, empty and unfilled sections are named', () => {

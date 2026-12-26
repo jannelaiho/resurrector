@@ -11,7 +11,7 @@ import {
   refuse,
   sleep,
 } from './github.ts';
-import { checkProblems, closedIssue, gate } from './rules.ts';
+import { checkProblems, closedIssues, gate } from './rules.ts';
 
 // For each of the two waits. Agents' shells often stop a command after ten minutes.
 const PATIENCE_SECONDS = 4 * 60;
@@ -79,7 +79,9 @@ function merge(pr: ReturnType<typeof pullFacts>): void {
     merge_method: 'squash',
     sha: pr.head,
     commit_title: `${pr.title} (#${pr.number})`,
-    commit_message: `Closes #${closedIssue(pr.body)}`,
+    commit_message: closedIssues(pr.body)
+      .map((n) => `Closes #${n}`)
+      .join('\n'),
   });
   console.log(`MERGED #${pr.number} as ${merged.sha}. Waiting for the checks on main.`);
 

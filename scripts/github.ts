@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { BROKEN_MAIN, type Check, type PullFacts, type Review } from './rules.ts';
+import { BROKEN_MAIN, type Check, isBrokenMain, type PullFacts, type Review } from './rules.ts';
 
 /** A refusal: printed without a stack trace. */
 export class Refusal extends Error {}
@@ -141,9 +141,7 @@ export function pullFacts(
     throw new Refusal('This pull request is too large to check. Split it.');
   }
   fetchPull(head);
-  const broken = apiList(`issues?state=open&labels=${BROKEN_MAIN.label}`).find(
-    (i) => i.title === BROKEN_MAIN.title && i.user.login === BROKEN_MAIN.author,
-  );
+  const broken = apiList(`issues?state=open&labels=${BROKEN_MAIN.label}`).find(isBrokenMain);
   return {
     number,
     title: pr.title,

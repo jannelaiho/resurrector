@@ -10,7 +10,7 @@ import {
   refuse,
   template,
 } from './github.ts';
-import { badAuthors, closedIssue, creditsAi, templateProblems, titleProblems } from './rules.ts';
+import { badAuthors, closedIssues, creditsAi, templateProblems, titleProblems } from './rules.ts';
 
 const USAGE = `Usage: npm run open-pr -- --title T --body-file F [--base BRANCH]
 Pushes this branch and opens a draft, or updates the open pull request. The body follows .github/pull_request_template.md.`;
@@ -29,10 +29,12 @@ main(() => {
   const branch = git('branch', '--show-current');
   const problems = titleProblems(title);
   problems.push(...templateProblems(body, template('.github/pull_request_template.md')));
-  const issue = closedIssue(body);
+  const issues = closedIssues(body);
 
-  if (issue === null) problems.push('the body needs a line "Closes #N"');
-  else if (api('GET', `issues/${issue}`).state !== 'open') problems.push(`#${issue} is not open`);
+  if (issues.length === 0) problems.push('the body needs a line "Closes #N"');
+  for (const n of issues) {
+    if (api('GET', `issues/${n}`).state !== 'open') problems.push(`#${n} is not open`);
+  }
   if (!branch || branch === 'main') problems.push('work on a branch of its own, not on main');
   if (git('status', '--porcelain')) problems.push('there are uncommitted changes');
 
@@ -61,7 +63,7 @@ main(() => {
     ]);
   }
   if (mine) {
-    api('PATCH', `pulls/${mine.number}`, { title, body });
+    api('PATCH', `pulls/${mine.number}`, { title, body, base });
     console.log(`Updated #${mine.number}: ${mine.html_url}`);
     return;
   }
