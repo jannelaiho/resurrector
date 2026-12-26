@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
-import { parse } from 'yaml';
+import { parse, type YAMLParseError } from 'yaml';
 import { REQUEST_TIMEOUT_SECONDS } from './shelly.ts';
 import type { MachineConfig } from './state-machine.ts';
 
@@ -103,7 +103,11 @@ export function parseConfig(text: string, baseDir: string, env: NodeJS.ProcessEn
   try {
     doc = parse(text);
   } catch (err) {
-    throw new ConfigError(`not valid YAML: ${(err as Error).message}`);
+    // Says what and where, but never quotes the file, because it can hold secrets.
+    const { code, linePos } = err as Partial<YAMLParseError>;
+    const where = linePos ? ` at line ${linePos[0].line}, column ${linePos[0].col}` : '';
+    const what = code ? `: ${code.toLowerCase().replaceAll('_', ' ')}` : '';
+    throw new ConfigError(`not valid YAML${where}${what}`);
   }
   const root = new Section('', doc);
 

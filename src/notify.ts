@@ -3,7 +3,7 @@ import type { Config } from './config.ts';
 import { duration, standbyBeforeDeath } from './report.ts';
 import type { Incident, NotifyEvent as DetectorEvent } from './state-machine.ts';
 
-export type NotifyEvent = DetectorEvent | 'unreachable' | 'reachable' | 'not_saving';
+export type NotifyEvent = DetectorEvent | 'unreachable' | 'reachable' | 'not_saving' | 'test';
 
 export interface Notification {
   event: NotifyEvent;
@@ -50,6 +50,8 @@ export function describe(n: Notification, offSeconds: number): string {
       return `The plug for ${device} has given no reading for ${duration(n.awayMs ?? 0)}, so nobody is watching it.`;
     case 'reachable':
       return `The plug for ${device} is answering again after ${duration(n.awayMs ?? 0)}.`;
+    case 'test':
+      return `Test message from TV Resurrector for ${device}. Nothing has happened to it.`;
     case 'not_saving':
       return `Cannot write the database, so no power will be cut for ${device} until that is fixed.`;
   }
@@ -83,6 +85,12 @@ export function buildRequest(
   return { headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload) };
 }
 
+/** Why `send` failed. Leaves out the host name that Node puts in the cause, as the address is secret. */
+export function failureReason(err: unknown): string {
+  const { message, cause } = err as Error & { cause?: { code?: unknown } };
+  return typeof cause?.code === 'string' ? `${message} (${cause.code})` : message;
+}
+
 /** Rejects after the last attempt. The caller must not let that stop a recovery. */
 export async function send(
   target: NonNullable<Config['notify']>,
@@ -96,9 +104,15 @@ export async function send(
       const res = await fetch(target.url, {
         method: 'POST',
         ...request,
+        // Following one can turn the POST into a GET, which loses the message but looks fine.
+        redirect: 'manual',
         signal: AbortSignal.timeout(10_000),
       });
       await res.body?.cancel();
+      if (res.status >= 300 && res.status < 400)
+        throw new Error(
+          `HTTP ${res.status}, a redirect: set notify.url to the address it leads to`,
+        );
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       return;
     } catch (err) {
