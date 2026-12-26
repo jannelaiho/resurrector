@@ -194,6 +194,25 @@ test('a database that fails during the cut: the power still comes back', async (
   assert.equal(store.incidents()[0]!.outcome, 'recovered');
 });
 
+test('an "off" that was refused before the database failed is tried again afterwards', async (t) => {
+  const { fake, store, start, run, evening } = await setup(t);
+  const daemon = start();
+  await evening(daemon);
+  fake.dead = true;
+  fake.refuseSwitch = true;
+  await run(daemon, 3);
+  fake.refuseSwitch = false;
+  const save = store.save.bind(store);
+  store.save = () => {
+    throw new Error('disk full');
+  };
+  await run(daemon, 20);
+  assert.deepEqual(fake.switchCalls, []);
+  store.save = save;
+  await run(daemon, 15);
+  assert.equal(store.incidents()[0]!.outcome, 'recovered');
+});
+
 test('digest authentication', async (t) => {
   const fake = new FakePlug();
   fake.password = 'secret';

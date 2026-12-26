@@ -43,8 +43,9 @@ export interface Recovery {
   step: 'cut' | 'wait' | 'verify';
   /** We lost sight of the device before the cut, so its death must be proven again. */
   needsProof: boolean;
-  /** Start of an unbroken run of unanswered "off" commands. */
-  cutSince: number;
+  /** "Off" commands sent in this step, and for how long we have watched them do nothing. */
+  cuts?: number;
+  ignoredMs?: number;
   offSince: number | null;
   onSince: number | null;
   aliveSince: number | null;
@@ -129,6 +130,7 @@ const LOST_TRACK_MS = 60 * 60 * 1000;
 /** Two readings are too few to call something dead, however far apart they are. */
 const MIN_ZERO_SAMPLES = 3;
 const GIVE_UP_CUT_MS = 10 * 60 * 1000;
+const MIN_CUTS = 3;
 const FAILSAFE_GRACE_MS = 30_000;
 
 export function initialState(at: number): MachineState {
@@ -210,10 +212,11 @@ export function step(prev: MachineState, sample: Sample, cfg: MachineConfig): St
     enter(s, 'UNKNOWN', sample.at);
   }
   s.lastSampleAt = sample.at;
+  const watched = elapsed > 0 && elapsed <= cfg.maxGapMs ? elapsed : 0;
 
   // Only time that we saw counts towards trust, and only with power flowing.
   if (s.probation !== null && sample.output && sample.watts >= cfg.deadBelowWatts) {
-    if (elapsed > 0 && elapsed <= cfg.maxGapMs) s.probation += elapsed;
+    s.probation += watched;
     if (s.probation >= cfg.trustAfterMs) s.probation = null;
   }
 
@@ -221,6 +224,8 @@ export function step(prev: MachineState, sample: Sample, cfg: MachineConfig): St
   if (s.armedAt !== null && s.armedWatts < cfg.deadBelowWatts) disarm(s);
 
   forgetFailsafe(s, sample);
+
+  if (s.recovery?.step === 'cut') s.recovery.ignoredMs = (s.recovery.ignoredMs ?? 0) + watched;
 
   if (failsafeMisfired(s, sample)) effects.push({ type: 'switch', on: true });
   else if (s.recovery) stepRecovery(s, s.recovery, sample, cfg, effects);
@@ -401,13 +406,14 @@ function stepZero(s: MachineState, { at }: Sample, cfg: MachineConfig, effects: 
 
 function startAttempt(s: MachineState, at: number, cfg: MachineConfig, effects: Effect[]): void {
   if (s.incident) s.incident.attempts += 1;
-  s.recovery = { step: 'cut', needsProof: false, cutSince: at, offSince: null, onSince: null, aliveSince: null };
+  s.recovery = { step: 'cut', needsProof: false, offSince: null, onSince: null, aliveSince: null };
   enter(s, 'RECOVERING', at);
   emitIncident(s, effects);
   cut(s, at, cfg, effects);
 }
 
 function cut(s: MachineState, at: number, cfg: MachineConfig, effects: Effect[]): void {
+  if (s.recovery) s.recovery.cuts = (s.recovery.cuts ?? 0) + 1;
   s.failsafeAt = cfg.failsafeMs === null ? null : at + cfg.failsafeMs;
   effects.push({ type: 'switch', on: false });
 }
@@ -440,12 +446,11 @@ function stepRecovery(
         s.incident = null;
         enter(s, 'UNKNOWN', at);
         stepAlive(s, sample, cfg, effects);
-      } else if (!r.needsProof && at - r.cutSince >= GIVE_UP_CUT_MS) {
+      } else if ((r.cuts ?? 0) >= MIN_CUTS && (r.ignoredMs ?? 0) >= GIVE_UP_CUT_MS) {
         // Either the plug refuses, or something else keeps switching it back on.
         finish(s, 'failed', 'cut_failed', effects);
         enter(s, 'DEAD_CONFIRMED', at);
       } else if (!r.needsProof || provenDead(s, at, cfg)) {
-        if (r.needsProof) r.cutSince = at;
         r.needsProof = false;
         clearZero(s);
         cut(s, at, cfg, effects);

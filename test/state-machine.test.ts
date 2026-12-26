@@ -336,6 +336,7 @@ test('state saved by an older version: its arming does not count', () => {
   const { probation, ...old } = armed().state;
   const rig = armed();
   rig.state = resume(old, false, rig.at).state;
+  assert.equal(rig.state.armedAt, null);
   rig.feed(60, 0);
   assert.deepEqual(rig.switches, []);
   rig.feed(40, 2).feed(5, 86);
@@ -456,6 +457,25 @@ test('a plug that refuses for a minute is not given up on, however fast we poll'
     rig.at -= 14_000;
   }
   assert.equal(rig.state.phase, 'RECOVERING');
+});
+
+test('a plug that ignores commands and keeps dropping out is given up on', () => {
+  const rig = died();
+  for (let i = 0; i < 12; i++) {
+    rig.feed(5, 0);
+    rig.at += 2 * MIN;
+  }
+  assert.deepEqual(rig.events, ['death', 'cut_failed']);
+});
+
+test('slow polling still gets three tries', () => {
+  const rig = armed({ maxGapMs: 30 * MIN });
+  for (let i = 0; i < 20; i++) {
+    rig.sample(0);
+    rig.at += 11 * MIN;
+  }
+  assert.equal(rig.switches.length, 3);
+  assert.deepEqual(rig.events, ['death', 'cut_failed']);
 });
 
 test('a clock set back does not postpone trust', () => {
