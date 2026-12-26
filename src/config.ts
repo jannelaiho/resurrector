@@ -99,15 +99,16 @@ class Section {
 
 /** The errors say what and where, but never quote the file, because it can hold secrets. */
 function readYaml(text: string): unknown {
-  const doc = parseDocument(text);
+  // Without the log level, the library prints warnings of its own that quote the file.
+  const doc = parseDocument(text, { logLevel: 'error' });
   // A warning is an unknown tag or directive, such as an unquoted value that starts with "!".
   const problem = doc.errors[0] ?? doc.warnings[0];
   if (problem) {
     const at = problem.linePos?.[0];
     const what = problem.code.toLowerCase().replaceAll('_', ' ');
     throw new ConfigError(
-      `not valid YAML${at ? ` at line ${at.line}, column ${at.col}` : ''}: ${what}. ` +
-        'Values with special characters need quotes',
+      `not valid YAML${at ? ` at line ${at.line}, column ${at.col}` : ''}: ${what}` +
+        (doc.errors[0] ? '' : '. A value that starts with "!" or "%" needs quotes'),
     );
   }
   try {

@@ -95,10 +95,11 @@ test('test-notify: says so when there is no webhook, or the config is broken', a
     'plug: { host: x, password: !secret }',
     'plug: { host: x }\nnotify:\n  url: !tag http://secret-host/x',
     '%secret\n---\nplug: { host: x }',
+    'plug: { host: x, password: {{secret}} }',
   ]) {
     const broken = await cli(t, yaml, 'test-notify');
     assert.equal(broken.code, 2);
-    assert.match(broken.out, /not valid YAML( at line \d|: an alias)/);
+    assert.match(broken.out, /not valid YAML( at line \d|: an alias)|must be a non-empty string/);
     assert.doesNotMatch(broken.out, /secret/);
   }
 });
