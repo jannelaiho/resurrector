@@ -12,7 +12,8 @@ import {
   type Sample,
 } from './state-machine.ts';
 
-const UNREACHABLE_AFTER_MS = 10 * 60 * 1000;
+/** Longer than a router restart, so that one doesn't send a message. */
+const UNREACHABLE_AFTER_MS = 30 * 60 * 1000;
 const PRUNE_EVERY_MS = 60 * 60 * 1000;
 
 export interface DaemonDeps {
@@ -21,6 +22,8 @@ export interface DaemonDeps {
   config: Config;
   dryRun: boolean;
   now?: () => number;
+  /** Milliseconds that only move forward, unlike `now`, which jumps when the clock is set. */
+  uptime?: () => number;
   print?: (line: string) => void;
   notify?: (n: Notification, text: string) => Promise<void>;
 }
@@ -31,6 +34,7 @@ export class Daemon {
   #config: Config;
   #dryRun: boolean;
   #now: () => number;
+  #uptime: () => number;
   #print: (line: string) => void;
   #notify: (n: Notification, text: string) => Promise<void>;
   #state: MachineState;
@@ -51,6 +55,7 @@ export class Daemon {
     this.#config = deps.config;
     this.#dryRun = deps.dryRun;
     this.#now = deps.now ?? Date.now;
+    this.#uptime = deps.uptime ?? (() => performance.now());
     this.#print = deps.print ?? console.log;
     const target = deps.config.notify;
     this.#notify = deps.notify ?? (async (n, text) => (target ? send(target, n, text) : undefined));
@@ -116,20 +121,21 @@ export class Daemon {
       };
       this.#checkTimer(status.output && status.timerRunning);
     } catch (err) {
-      if (this.#failedPolls === 0) this.#failingSince = this.#now();
+      if (this.#failedPolls === 0) this.#failingSince = this.#uptime();
       this.#failedPolls += 1;
       if (this.#failedPolls === 1 || this.#failedPolls % 100 === 0) {
         this.#print(`poll failed (${this.#failedPolls} in a row): ${(err as Error).message}`);
       }
-      if (!this.#reportedUnreachable && this.#now() - this.#failingSince >= UNREACHABLE_AFTER_MS) {
+      const awayMs = this.#uptime() - this.#failingSince;
+      if (!this.#reportedUnreachable && awayMs >= UNREACHABLE_AFTER_MS) {
         this.#reportedUnreachable = true;
-        this.#tell('unreachable', this.#now());
+        this.#tell('unreachable', this.#now(), null, awayMs);
       }
       return;
     }
     if (this.#reportedUnreachable) {
       this.#reportedUnreachable = false;
-      this.#tell('reachable', sample.at);
+      this.#tell('reachable', sample.at, null, this.#uptime() - this.#failingSince);
     }
     if (this.#failedPolls > 0) {
       this.#print(`plug is answering again after ${this.#failedPolls} failed polls`);
@@ -191,8 +197,8 @@ export class Daemon {
   }
 
   /** Not awaited by anyone: a slow webhook must not delay a recovery. */
-  #tell(event: NotifyEvent, at: number, incident: Incident | null = null): void {
-    const n: Notification = { event, device: this.#config.device, at, incident };
+  #tell(event: NotifyEvent, at: number, incident: Incident | null = null, awayMs?: number): void {
+    const n: Notification = { event, device: this.#config.device, at, incident, awayMs };
     const text = describe(n, this.#config.timing.offSeconds);
     this.#print(text);
     const sending = this.#notify(n, text)
