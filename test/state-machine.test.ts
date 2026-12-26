@@ -395,6 +395,7 @@ for (const [warmMinutes, bootMinutes] of [
       }
     }
     assert.ok(rig.switches.filter((on) => !on).length <= 1, `cut ${rig.switches.length / 2} times`);
+    assert.ok(rig.events.length <= 5, `nagged: ${rig.events}`);
     assert.equal(output, true);
   });
 }
