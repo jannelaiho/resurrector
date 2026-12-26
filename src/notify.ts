@@ -12,7 +12,7 @@ export interface Notification {
   incident: Incident | null;
 }
 
-const UNTIL_PROVEN = 'Nothing will be switched until it has woken from a long standby above 0 W.';
+const UNTIL_PROVEN = 'Nothing will be switched until it has proven that its standby is normally above 0 W.';
 
 export function describe(n: Notification, offSeconds: number): string {
   const { device, incident } = n;
@@ -23,7 +23,7 @@ export function describe(n: Notification, offSeconds: number): string {
       if (incident?.outcome === 'dry_run') return `${died} Dry run, so the plug was left alone.`;
       if (incident?.outcome === 'too_soon') {
         return (
-          `${device} is at 0 W again too soon after the last power cut. If it is healthy, that is its normal standby. ` +
+          `${device} is at 0 W again, too soon after a recovery to be sure that it is dead. If it is healthy, that is its normal standby. ` +
           `If it is dead, it needs a person. ${UNTIL_PROVEN}`
         );
       }
@@ -33,14 +33,15 @@ export function describe(n: Notification, offSeconds: number): string {
       return `${device} is alive again.`;
     case 'failed':
       return `${device} is still dead after ${incident?.attempts ?? 0} power-cycle(s). It needs a person.`;
+    case 'cut_failed':
+      return `Could not confirm that the power to ${device} was cut: the plug refuses, is switched back on, or keeps losing contact. ${device} is still dead and needs a person.`;
     case 'self_recovered':
       return `${device} came back by itself before the power was cut.`;
     case 'interrupted':
       return `The plug for ${device} was switched off during recovery. Leaving it off.`;
     case 'not_armed':
       return (
-        `${device} draws 0 W. That may be its normal standby, because it has not proven otherwise yet. ` +
-        UNTIL_PROVEN
+        `${device} draws 0 W. That may be its normal standby. ` + UNTIL_PROVEN
       );
     case 'abandoned':
       return `A recovery of ${device} was under way, but this is a dry run. The plug may be off; switch it on yourself.`;

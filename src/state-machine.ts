@@ -43,6 +43,11 @@ export interface Recovery {
   step: 'cut' | 'wait' | 'verify';
   /** We lost sight of the device before the cut, so its death must be proven again. */
   needsProof: boolean;
+  /** "Off" commands sent in this step, and for how long we have watched them do nothing. */
+  cuts?: number;
+  ignoredMs?: number;
+  /** Times we lost sight of the plug and started over. It may have cut the power meanwhile. */
+  restarts?: number;
   offSince: number | null;
   onSince: number | null;
   aliveSince: number | null;
@@ -75,11 +80,12 @@ export interface MachineState {
   /** A death seen in a dry run, waiting for a live attempt. */
   retry: Incident | null;
   /**
-   * Set by a power cut. Power is not cut again until the device has gone
-   * `trustAfterMs` without sinking to 0 W. This is what stops a healthy device
-   * with a 0 W standby from being cut over and over, however it got armed.
+   * How long the device has been seen drawing power since the last power cut or
+   * the last lasting 0 W, or null if it is trusted. Power is not cut again until
+   * this reaches `trustAfterMs`. That stops a healthy device with a 0 W standby
+   * from being cut over and over, however it got armed.
    */
-  probationSince: number | null;
+  probation: number | null;
   /** When the plug's failsafe timer from our last "off" is due, while it may still be running. */
   failsafeAt: number | null;
 }
@@ -109,7 +115,7 @@ export interface MachineConfig {
   dryRun: boolean;
 }
 
-export type NotifyEvent = 'death' | 'recovered' | 'failed' | 'self_recovered' | 'interrupted' | 'not_armed' | 'abandoned';
+export type NotifyEvent = 'death' | 'recovered' | 'failed' | 'self_recovered' | 'interrupted' | 'not_armed' | 'abandoned' | 'cut_failed';
 
 export type Effect =
   | { type: 'switch'; on: boolean }
@@ -125,6 +131,9 @@ export interface StepResult {
 const LOST_TRACK_MS = 60 * 60 * 1000;
 /** Two readings are too few to call something dead, however far apart they are. */
 const MIN_ZERO_SAMPLES = 3;
+const GIVE_UP_CUT_MS = 10 * 60 * 1000;
+const MIN_CUTS = 3;
+const MAX_CUT_RESTARTS = 3;
 const FAILSAFE_GRACE_MS = 30_000;
 
 export function initialState(at: number): MachineState {
@@ -144,7 +153,7 @@ export function initialState(at: number): MachineState {
     recovery: null,
     incident: null,
     retry: null,
-    probationSince: null,
+    probation: null,
     failsafeAt: null,
   };
 }
@@ -156,18 +165,23 @@ export function initialState(at: number): MachineState {
  */
 export function resume(saved: Partial<MachineState>, dryRun: boolean, at: number): StepResult {
   // An older version may have saved fewer fields. Its arming was easier to fool,
-  // so it does not count, and neither does a cut that was ordered because of it.
+  // so it does not count. A cut ordered because of it is not repeated, but if the
+  // plug did obey, the power still has to come back.
   const s: MachineState = { ...initialState(at), ...structuredClone(saved) };
-  const outdated = saved.armedWatts === undefined;
-  if (outdated) disarm(s);
+  const outdated = saved.probation === undefined;
+  if (outdated) {
+    disarm(s);
+    s.probation = 0;
+    if (s.recovery?.step === 'cut') s.recovery = { ...s.recovery, step: 'wait', offSince: at };
+  }
   const effects: Effect[] = [];
-  const abandonRecovery = (dryRun && s.recovery !== null) || (outdated && s.recovery?.step === 'cut');
+  const abandonRecovery = dryRun && s.recovery !== null;
   const retryDryRun = !dryRun && s.incident?.outcome === 'dry_run';
   if (abandonRecovery || retryDryRun) {
     if (abandonRecovery && s.incident) {
       s.incident.outcome = 'interrupted';
       emitIncident(s, effects);
-      if (dryRun) emitNotify(s, 'abandoned', effects);
+      emitNotify(s, 'abandoned', effects);
     }
     if (retryDryRun) s.retry = s.incident;
     s.recovery = null;
@@ -192,23 +206,32 @@ export function step(prev: MachineState, sample: Sample, cfg: MachineConfig): St
     s.standbyProven = false;
     if (s.recovery) {
       s.recovery.aliveSince = null;
-      if (s.recovery.step === 'cut') s.recovery.needsProof = true;
+      if (s.recovery.step === 'cut' && !s.recovery.needsProof) {
+        s.recovery.needsProof = true;
+        s.recovery.restarts = (s.recovery.restarts ?? 0) + 1;
+      }
       if (s.recovery.step === 'verify') s.recovery.onSince = sample.at;
     }
   }
-  if (elapsed > LOST_TRACK_MS) {
-    restartProbation(s, sample.at);
-    if (s.alive) {
-      s.alive = null;
-      enter(s, 'UNKNOWN', sample.at);
-    }
+  if (elapsed > LOST_TRACK_MS && s.alive) {
+    s.alive = null;
+    enter(s, 'UNKNOWN', sample.at);
   }
   s.lastSampleAt = sample.at;
+  const watched = elapsed > 0 && elapsed <= cfg.maxGapMs ? elapsed : 0;
+
+  // Only time that we saw counts towards trust, and only with power flowing.
+  if (s.probation !== null && sample.output && sample.watts >= cfg.deadBelowWatts) {
+    s.probation += watched;
+    if (s.probation >= cfg.trustAfterMs) s.probation = null;
+  }
 
   // Proof against a lower threshold says nothing about readings above it.
   if (s.armedAt !== null && s.armedWatts < cfg.deadBelowWatts) disarm(s);
 
   forgetFailsafe(s, sample);
+
+  if (s.recovery?.step === 'cut' && !s.recovery.needsProof) s.recovery.ignoredMs = (s.recovery.ignoredMs ?? 0) + watched;
 
   if (failsafeMisfired(s, sample)) effects.push({ type: 'switch', on: true });
   else if (s.recovery) stepRecovery(s, s.recovery, sample, cfg, effects);
@@ -242,11 +265,6 @@ function provenDead(s: MachineState, at: number, cfg: MachineConfig): boolean {
   s.zeroSince ??= at;
   s.zeroCount += 1;
   return at - s.zeroSince >= cfg.deadForMs && s.zeroCount >= MIN_ZERO_SAMPLES;
-}
-
-/** Something other than healthy use happened, so the wait for trust starts over. */
-function restartProbation(s: MachineState, at: number): void {
-  if (s.probationSince !== null) s.probationSince = at;
 }
 
 /**
@@ -286,14 +304,12 @@ function stepPlugOff(s: MachineState, { at }: Sample): void {
   clearZero(s);
   s.standbyRunSince = null;
   s.standbyProven = false;
-  restartProbation(s, at);
   enter(s, 'PLUG_OFF', at);
 }
 
 function stepAlive(s: MachineState, { at, watts }: Sample, cfg: MachineConfig, effects: Effect[]): void {
   const kind = classify(watts, cfg);
   clearZero(s);
-  if (s.probationSince !== null && at - s.probationSince >= cfg.trustAfterMs) s.probationSince = null;
 
   // A dip that did not last: carry on where we were.
   if (s.phase === 'DEAD_SUSPECT') {
@@ -323,7 +339,7 @@ function stepAlive(s: MachineState, { at, watts }: Sample, cfg: MachineConfig, e
     if (at - s.standbyRunSince >= cfg.armAfterMs) s.standbyProven = true;
   } else {
     s.standbyRunSince = null;
-    if (s.phase === 'ON' && s.standbyProven && s.armedAt === null && s.probationSince === null) {
+    if (s.phase === 'ON' && s.standbyProven && s.armedAt === null && s.probation === null) {
       s.armedAt = at;
       s.armedWatts = cfg.deadBelowWatts;
     }
@@ -348,6 +364,7 @@ function stepZero(s: MachineState, { at }: Sample, cfg: MachineConfig, effects: 
   // This death has already been dealt with. Do not start over.
   if (s.incident) {
     enter(s, 'DEAD_CONFIRMED', at);
+    if (s.probation !== null) s.probation = 0;
     return;
   }
 
@@ -356,8 +373,9 @@ function stepZero(s: MachineState, { at }: Sample, cfg: MachineConfig, effects: 
 
   // A device whose healthy standby is 0 W looks exactly like a dead one. Until
   // this one has shown a non-zero standby, 0 W proves nothing.
+  const trusted = s.probation === null;
+  if (!trusted) s.probation = 0;
   if (s.armedAt === null) {
-    restartProbation(s, at);
     if (!s.unarmedNotified) {
       s.unarmedNotified = true;
       emitNotify(s, 'not_armed', effects);
@@ -380,16 +398,13 @@ function stepZero(s: MachineState, { at }: Sample, cfg: MachineConfig, effects: 
   clearZero(s);
   s.alive = null;
 
-  if (cfg.dryRun || s.probationSince !== null) {
+  if (cfg.dryRun || !trusted) {
     s.incident.outcome = cfg.dryRun ? 'dry_run' : 'too_soon';
-    if (!cfg.dryRun) {
-      disarm(s);
-      restartProbation(s, at);
-    }
+    if (!cfg.dryRun) disarm(s);
     enter(s, 'DEAD_CONFIRMED', at);
     emitIncident(s, effects);
   } else {
-    s.probationSince = at;
+    s.probation = 0;
     startAttempt(s, at, cfg, effects);
   }
   emitNotify(s, 'death', effects);
@@ -404,6 +419,7 @@ function startAttempt(s: MachineState, at: number, cfg: MachineConfig, effects: 
 }
 
 function cut(s: MachineState, at: number, cfg: MachineConfig, effects: Effect[]): void {
+  if (s.recovery) s.recovery.cuts = (s.recovery.cuts ?? 0) + 1;
   s.failsafeAt = cfg.failsafeMs === null ? null : at + cfg.failsafeMs;
   effects.push({ type: 'switch', on: false });
 }
@@ -436,6 +452,14 @@ function stepRecovery(
         s.incident = null;
         enter(s, 'UNKNOWN', at);
         stepAlive(s, sample, cfg, effects);
+      } else if (
+        (r.restarts ?? 0) > MAX_CUT_RESTARTS ||
+        (!r.needsProof && (r.cuts ?? 0) >= MIN_CUTS && (r.ignoredMs ?? 0) >= GIVE_UP_CUT_MS)
+      ) {
+        // The plug refuses, something else keeps switching it back on, or it keeps
+        // vanishing and may have obeyed unseen.
+        finish(s, 'failed', 'cut_failed', effects);
+        enter(s, 'DEAD_CONFIRMED', at);
       } else if (!r.needsProof || provenDead(s, at, cfg)) {
         r.needsProof = false;
         clearZero(s);
