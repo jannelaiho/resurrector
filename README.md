@@ -121,7 +121,7 @@ Neither of these is built.
 
 ## Development
 
-`npm test`, `npm run typecheck`. The detector in `src/state-machine.ts` is a pure
+`npm ci` installs, `npm run check` runs types, tests and build, as CI does. The detector in `src/state-machine.ts` is a pure
 function, and `test/fake-plug.ts` simulates a Shelly with a dying TV behind it. A
 recorded real death is very welcome: see [test/traces](test/traces/README.md).
 

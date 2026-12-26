@@ -18,7 +18,8 @@
   "scripts": {
     "build": "tsc -p tsconfig.build.json && chmod +x dist/cli.js",
     "typecheck": "tsc --noEmit",
-    "test": "node --disable-warning=ExperimentalWarning --test \"test/*.test.ts\""
+    "test": "node --disable-warning=ExperimentalWarning --test \"test/*.test.ts\"",
+    "check": "npm run typecheck && npm test && npm run build"
   },
   "dependencies": {
     "yaml": "^2.9.1"
