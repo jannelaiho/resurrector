@@ -1,0 +1,17 @@
+# Copy to /etc/systemd/system/, adjust User and the paths, then:
+#   sudo systemctl daemon-reload && sudo systemctl enable --now resurrector
+[Unit]
+Description=TV Resurrector
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+User=pi
+WorkingDirectory=/home/pi/resurrector
+# Add --dry-run at the end for the first week.
+ExecStart=/usr/bin/env node --disable-warning=ExperimentalWarning dist/cli.js run --config resurrector.yaml
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

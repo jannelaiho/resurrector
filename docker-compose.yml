@@ -1,0 +1,14 @@
+# Put your config at ./data/resurrector.yaml. The database lands next to it.
+# ./data must be writable by user id 1000.
+services:
+  resurrector:
+    build: .
+    init: true
+    restart: unless-stopped
+    # Remove "--dry-run" once you trust it.
+    command: ["run", "--dry-run"]
+    volumes:
+      - ./data:/data
+    environment:
+      TZ: Europe/Helsinki
+      RESURRECTOR_PLUG_PASSWORD: ${RESURRECTOR_PLUG_PASSWORD:-}

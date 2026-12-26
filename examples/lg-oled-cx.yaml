@@ -1,0 +1,24 @@
+# LG OLED CX behind a Shelly Plug M Gen3.
+device: LG OLED CX
+
+plug:
+  host: 192.168.1.50 # change this to your plug's address
+  # password: only if you set one on the plug, or use RESURRECTOR_PLUG_PASSWORD
+
+thresholds:
+  deadBelowWatts: 0.5 # healthy standby is about 2 W
+  onAboveWatts: 15 # watching TV is about 86 W
+
+timing:
+  pollSeconds: 15
+  deadForSeconds: 120
+  offSeconds: 300 # shorter cuts did not revive this TV
+  verifySeconds: 180
+
+recovery:
+  maxAttempts: 1
+  trustAfterHours: 48
+
+# notify:
+#   url: https://ntfy.sh/pick-a-long-random-topic
+#   format: text # text for ntfy, discord for Discord, json for everything else
