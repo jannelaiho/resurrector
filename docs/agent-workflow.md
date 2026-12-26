@@ -37,6 +37,22 @@ The owner does not approve pull requests, not even for plug switching or CI (dec
 independent review and green CI are the approval, so take both seriously. Releases were not part of
 that decision: ask the owner before publishing one.
 
+## Updating the blueprint
+
+These rules come from the [agent blueprint](https://github.com/jannelaiho/agent-blueprint).
+[project.md](project.md) names the version and commit we follow. Look for a newer one about once a month.
+
+Don't run its `apply.sh` here. Our scripts are in TypeScript and do the same job as its `tools/`, so it
+finds nothing to update and adds a second set beside them. Instead:
+
+1. Clone it into a temporary folder and read what changed: `git diff <our commit> HEAD -- agent-blueprint.md`.
+2. Bring over what fits stage 1, by hand. The decisions in `project.md` win. Ask the owner before
+   loosening any protection.
+3. Write the new version and commit in `project.md`, in the same pull request.
+4. Tell the owner in a few lines what is new for them.
+
+To change the blueprint itself, open a pull request in its repository.
+
 ## This repository is public
 
 - Write issues, pull requests, reviews and commits for strangers: no addresses, private links,
