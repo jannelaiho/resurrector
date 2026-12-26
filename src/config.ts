@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
-import { parse, type YAMLParseError } from 'yaml';
+import { parseDocument } from 'yaml';
 import { REQUEST_TIMEOUT_SECONDS } from './shelly.ts';
 import type { MachineConfig } from './state-machine.ts';
 
@@ -97,18 +97,31 @@ class Section {
   }
 }
 
+/** The errors say what and where, but never quote the file, because it can hold secrets. */
+function readYaml(text: string): unknown {
+  const doc = parseDocument(text);
+  // A warning is an unknown tag or directive, such as an unquoted value that starts with "!".
+  const problem = doc.errors[0] ?? doc.warnings[0];
+  if (problem) {
+    const at = problem.linePos?.[0];
+    const what = problem.code.toLowerCase().replaceAll('_', ' ');
+    throw new ConfigError(
+      `not valid YAML${at ? ` at line ${at.line}, column ${at.col}` : ''}: ${what}. ` +
+        'Values with special characters need quotes',
+    );
+  }
+  try {
+    return doc.toJS();
+  } catch {
+    throw new ConfigError(
+      'not valid YAML: an alias without an anchor. A value that starts with "*" needs quotes',
+    );
+  }
+}
+
 /** JSON is valid YAML, so this reads both. */
 export function parseConfig(text: string, baseDir: string, env: NodeJS.ProcessEnv = {}): Config {
-  let doc: unknown;
-  try {
-    doc = parse(text);
-  } catch (err) {
-    // Says what and where, but never quotes the file, because it can hold secrets.
-    const { code, linePos } = err as Partial<YAMLParseError>;
-    const where = linePos ? ` at line ${linePos[0].line}, column ${linePos[0].col}` : '';
-    const what = code ? `: ${code.toLowerCase().replaceAll('_', ' ')}` : '';
-    throw new ConfigError(`not valid YAML${where}${what}`);
-  }
+  const doc = readYaml(text);
   const root = new Section('', doc);
 
   const plug = root.section('plug');

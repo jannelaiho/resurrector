@@ -88,10 +88,17 @@ test('test-notify: says so when there is no webhook, or the config is broken', a
   const none = await cli(t, 'plug: { host: x }', 'test-notify');
   assert.equal(none.code, 2);
   assert.match(none.out, /no "notify" section/);
-  for (const yaml of ['notify: { url: "http://secret-host/x" ', '[a]\nsecret-word', 'a: *secret']) {
+  for (const yaml of [
+    'notify: { url: "http://secret-host/x" ',
+    '[a]\nsecret-word',
+    'plug: { host: x, password: *secret }',
+    'plug: { host: x, password: !secret }',
+    'plug: { host: x }\nnotify:\n  url: !tag http://secret-host/x',
+    '%secret\n---\nplug: { host: x }',
+  ]) {
     const broken = await cli(t, yaml, 'test-notify');
     assert.equal(broken.code, 2);
-    assert.match(broken.out, /not valid YAML/);
+    assert.match(broken.out, /not valid YAML( at line \d|: an alias)/);
     assert.doesNotMatch(broken.out, /secret/);
   }
 });

@@ -104,7 +104,8 @@ export async function send(
       const res = await fetch(target.url, {
         method: 'POST',
         ...request,
-        // Following one can turn the POST into a GET, which loses the message but looks fine.
+        // After a 301, 302 or 303, fetch sends a GET without the message, and that looks fine.
+        // 307 and 308 would work, but one rule for all is easier to explain.
         redirect: 'manual',
         signal: AbortSignal.timeout(10_000),
       });
