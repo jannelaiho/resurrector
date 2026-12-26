@@ -1,5 +1,16 @@
 import { parseArgs } from 'node:util';
-import { api, main, pullNumber, readText, refuse, reviews, template } from './github.ts';
+import {
+  api,
+  changeId,
+  fetchPull,
+  git,
+  main,
+  pullNumber,
+  readText,
+  refuse,
+  reviews,
+  template,
+} from './github.ts';
 import { findingProblems, latestVerdict, parseVerdict, templateProblems } from './rules.ts';
 
 // Without --post: prints the brief and what to read. With --post: posts the verdict.
@@ -12,6 +23,8 @@ main(() => {
   const number = pullNumber(positionals[0]);
   const pr = api('GET', `pulls/${number}`);
   const head: string = pr.head.sha;
+  fetchPull(head);
+  const change = changeId(head);
   const [brief, form] = template('docs/review-template.md').split('\n---\n');
 
   if (pr.head.repo?.full_name !== pr.base.repo.full_name) {
@@ -21,9 +34,9 @@ main(() => {
   if (!values.post) {
     const last = latestVerdict(reviews(number));
     console.log(brief!.replaceAll('<link>', pr.html_url).replaceAll('<full id>', head));
-    console.log(`Fetch:  git fetch origin ${pr.base.ref} pull/${number}/head`);
-    console.log(`Read:   git diff origin/${pr.base.ref}...${head}`);
-    if (last?.fullCommit === head) console.log('This commit already has a verdict.');
+    console.log(`Change: ${change}`);
+    console.log(`Read:   git diff ${git('merge-base', 'origin/main', head)} ${head}`);
+    if (last?.change === change) console.log('This change already has a verdict.');
     else if (last) console.log(`Since the last review:  git diff ${last.fullCommit} ${head}`);
     console.log(`\nWrite the verdict in this form:\n${form}`);
     console.log(
@@ -35,14 +48,17 @@ main(() => {
   const body = readText(values.post, 'the verdict file');
   const problems = templateProblems(body, form!.replace(/^## .*$/m, ''));
   const verdict = parseVerdict(body);
-  if (!verdict) problems.push('it needs the heading and one Verdict line exactly as in the form');
+  if (!verdict)
+    problems.push(
+      'it needs the heading, the Change line and one Verdict line exactly as in the form',
+    );
   else if (!head.startsWith(verdict.commit)) {
     problems.push(
       `it is about ${verdict.commit}, but the newest commit is ${head}. Read the changes.`,
     );
   }
-  if (verdict && verdict.base !== pr.base.ref) {
-    problems.push(`the Base line says ${verdict.base}, but it targets ${pr.base.ref}`);
+  if (verdict && verdict.change !== change) {
+    problems.push(`the Change line must be the id of what you read: ${change}`);
   }
   for (const label of ['Reviewer', 'Scope', 'Checked', 'Not checked']) {
     if (!new RegExp(`^${label}: \\S`, 'm').test(body))

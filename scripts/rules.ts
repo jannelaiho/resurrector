@@ -3,14 +3,31 @@
 export const TYPES = ['bug', 'enhancement', 'chore'];
 export const PRIORITIES = ['P1', 'P2', 'P3'];
 
-/** Commits are public forever once pushed, so personal addresses are refused. */
-export function badAuthors(emails: string[]): string[] {
-  const ok = (e: string) =>
-    e === 'noreply@anthropic.com' ||
-    e === 'noreply@github.com' ||
-    e.endsWith('@users.noreply.github.com');
-  return [...new Set(emails)].filter((e) => !ok(e));
+/** The pull request's title becomes the commit on main. */
+export function titleProblems(title: string): string[] {
+  const ok = /^(feat|fix|refactor|perf|test|docs|chore|build|ci|revert)!?: \S/.test(title);
+  return ok ? [] : ['the title must look like "fix: say what changed"'];
 }
+
+/** What main-status.yml calls its issue. Only people who can write here can set the label. */
+export const BROKEN_MAIN = { title: 'Urgent: CI failed on main', label: 'P1' };
+
+/** The owner is the author of every commit. GitHub itself commits merges. */
+const AUTHOR = '10977597+jannelaiho@users.noreply.github.com';
+
+export function badAuthors(emails: string[]): string[] {
+  return [...new Set(emails)].filter((e) => e !== AUTHOR && e !== 'noreply@github.com');
+}
+
+const AI = '(claude|anthropic|copilot|codex|chatgpt|gemini|cursor)';
+const AI_CREDIT = new RegExp(
+  `^co-authored-by:.*${AI}|^claude-session:|generated (with|by) .*${AI}|claude[.](ai|com)/`,
+  'im',
+);
+
+/** The owner doesn't want commits or pull requests to credit an AI. Hidden comments count too. */
+export const creditsAi = (text: string): boolean =>
+  AI_CREDIT.test(text) || /<!-- *claude/i.test(text);
 
 const stripComments = (text: string) => text.replace(/<!--[\s\S]*?-->/g, '');
 
@@ -47,26 +64,25 @@ export function templateProblems(text: string, template: string): string[] {
 
 export interface Verdict {
   commit: string;
-  /** The branch the change was compared with. */
-  base: string;
+  /** The id of the content that was reviewed, see changeId in github.ts. */
+  change: string;
   blocking: boolean;
 }
 
 export function parseVerdict(body: string): Verdict | null {
   const text = body.replaceAll('\r', '');
   const commit = /^## Independent review of ([0-9a-f]{7,40})$/m.exec(text)?.[1];
-  const base = /^Base: (\S+)$/m.exec(text)?.[1];
+  const change = /^Change: ([0-9a-f]{40})$/m.exec(text)?.[1];
   const verdicts = [...text.matchAll(/^Verdict: (.*?)\s*$/gm)].map((m) => m[1]);
   const [verdict] = verdicts;
-  if (!commit || !base || verdicts.length !== 1) return null;
+  if (!commit || !change || verdicts.length !== 1) return null;
   if (verdict !== 'no blocking findings' && verdict !== 'blocking findings') return null;
-  return { commit, base, blocking: verdict === 'blocking findings' };
+  return { commit, change, blocking: verdict === 'blocking findings' };
 }
 
 export interface Review {
   body: string;
-  /** The texts of its line comments. */
-  comments: string[];
+  comments: { body: string; isReply: boolean }[];
   commit: string;
   state: string;
   /** Whether the poster may write to the repository. */
@@ -74,22 +90,23 @@ export interface Review {
 }
 
 /**
- * The newest verdict, whatever commit it is for. Reviews are oldest first. A newer review with
- * words of its own may be an objection, so an older pass doesn't count past it. A reply to a line
- * comment is also a review, with an empty body, and only matters if it says "Blocking".
+ * The newest verdict, whatever change it is for. Reviews are oldest first. Newer remarks may be an
+ * objection, so an older pass doesn't count past them. A reply to a line comment is also a review,
+ * with an empty body, and only matters if it starts with "Blocking".
  */
 export function latestVerdict(reviews: Review[]): (Verdict & { fullCommit: string }) | null {
   for (const review of reviews.toReversed()) {
     if (!review.trusted) continue;
     const verdict = parseVerdict(review.body);
-    const objects = review.comments.some((c) => /^\W*blocking\b/im.test(c));
+    const objects = review.comments.some((c) => /^\W*blocking\b/i.test(c.body));
     if (review.state === 'CHANGES_REQUESTED') {
-      return { commit: review.commit, base: '', blocking: true, fullCommit: review.commit };
+      return { commit: review.commit, change: '', blocking: true, fullCommit: review.commit };
     }
     if (verdict && review.commit.startsWith(verdict.commit)) {
       return { ...verdict, blocking: verdict.blocking || objects, fullCommit: review.commit };
     }
-    if (objects || review.body.trim() !== '') return null;
+    const remarks = review.comments.some((c) => !c.isReply);
+    if (objects || remarks || review.body.trim() !== '') return null;
   }
   return null;
 }
@@ -111,18 +128,47 @@ export interface PullFacts {
   state: string;
   base: string;
   head: string;
+  title: string;
+  /** The id of its content. */
+  change: string;
   body: string;
   /** From a fork, so written by someone who can't push here. */
   outside: boolean;
   authorEmails: string[];
+  commitMessages: string[];
   /** The address GitHub would put on the merge commit, or null if it can't tell. */
   mergeEmail: string | null;
-  behindBy: number;
   reviews: Review[];
-  checks: { name: string; app: string; status: string; conclusion: string | null }[];
+  checks: Check[];
+  /** The open issue that says main's own checks fail, if there is one. */
+  brokenMain: number | null;
 }
 
-/** Why a pull request may not merge yet, each with the next step. Empty means it may. */
+export interface Check {
+  name: string;
+  app: string;
+  status: string;
+  conclusion: string | null;
+}
+
+/** Splits checks into those that failed and those to wait for. */
+export function checkProblems(checks: Check[]): { failed: string[]; waiting: string[] } {
+  const failed: string[] = [];
+  const waiting: string[] = [];
+  if (!checks.some((c) => c.app === 'github-actions')) waiting.push('CI has not started.');
+  for (const c of checks) {
+    if (c.status !== 'completed') waiting.push(`CI job "${c.name}" is still running.`);
+    else if (c.conclusion !== 'success') {
+      failed.push(`CI job "${c.name}" ended as ${c.conclusion}. Read its log and fix the cause.`);
+    }
+  }
+  return { failed, waiting };
+}
+
+/**
+ * Why a pull request may not merge, each with the next step. Empty means that it may, once it
+ * contains the newest main and its checks have finished.
+ */
 export function gate(pr: PullFacts): string[] {
   const no: string[] = [];
   if (pr.state !== 'open') return [`The pull request is ${pr.state}. There is nothing to merge.`];
@@ -131,6 +177,10 @@ export function gate(pr: PullFacts): string[] {
   }
   if (pr.base !== 'main') {
     no.push(`It targets ${pr.base}. Merge that branch first, then point this one at main.`);
+  }
+  no.push(...titleProblems(pr.title));
+  if (pr.brokenMain !== null && closedIssue(pr.body) !== pr.brokenMain) {
+    no.push(`main is broken. Help with #${pr.brokenMain}, or wait until it is closed.`);
   }
   if (closedIssue(pr.body) === null) {
     no.push('It names no issue. Add a line "Closes #N" to the description.');
@@ -146,32 +196,23 @@ export function gate(pr: PullFacts): string[] {
   }
   const bad = badAuthors(pr.authorEmails);
   if (bad.length > 0) {
-    no.push(`${bad.length} commit address(es) are personal. Use a noreply address and recommit.`);
+    no.push(
+      `${bad.length} commit address(es) are not the owner's no-reply one. Redo those commits.`,
+    );
   }
-  if (pr.behindBy > 0) {
-    no.push('The branch is behind main. Merge origin/main into it, push, and review what changed.');
+  if ([pr.body, ...pr.commitMessages].some(creditsAi)) {
+    no.push('The description or a commit message credits an AI. Take those lines out.');
   }
-
-  if (!pr.checks.some((c) => c.app === 'github-actions')) {
-    no.push('CI has not run on the newest commit. Check that the workflow started.');
-  }
-  for (const c of pr.checks) {
-    if (c.status !== 'completed') no.push(`CI job "${c.name}" is still running. Wait for it.`);
-    else if (c.conclusion !== 'success') {
-      no.push(`CI job "${c.name}" ended as ${c.conclusion}. Read its log and fix the cause.`);
-    }
-  }
+  no.push(...checkProblems(pr.checks).failed);
 
   const verdict = latestVerdict(pr.reviews);
   const review = `npm run review-pr -- ${pr.number}`;
   if (!verdict)
     no.push(`The newest review is missing or not a verdict. Give a fresh agent: ${review}`);
-  else if (verdict.fullCommit !== pr.head) {
-    no.push(`The review is for an older commit. Have the reviewer read the changes: ${review}`);
-  } else if (!verdict.blocking && verdict.base !== pr.base) {
-    no.push(`The review compared it with ${verdict.base}. Have it reviewed against ${pr.base}.`);
-  } else if (verdict.blocking) {
+  else if (verdict.blocking) {
     no.push('The review has blocking findings. Fix them, push, and have the reviewer look again.');
+  } else if (verdict.change !== pr.change) {
+    no.push(`The review is for an older change. Have the reviewer read what is new: ${review}`);
   }
   return no;
 }
