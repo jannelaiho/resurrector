@@ -333,17 +333,17 @@ test('a gap interrupts the proof that a recovery worked', () => {
 });
 
 test('state saved by an older version: its arming does not count, and deaths are still found', () => {
-  const { armedWatts, zeroCount, standbyProven, retry, probationSince, failsafeAt, ...old } = armed().state;
+  const { armedWatts, zeroCount, standbyProven, retry, probation, failsafeAt, ...old } = armed().state;
   const rig = armed();
   rig.state = resume(old, false, rig.at).state;
   rig.feed(60, 0);
   assert.deepEqual(rig.switches, []);
-  rig.feed(40, 2).feed(5, 86).feed(40, 2).feed(2.25, 0);
+  rig.feed(49 * 60, 2).feed(5, 86).feed(40, 2).feed(2.25, 0);
   assert.deepEqual(rig.switches, [false]);
 });
 
 test('state saved by an older version: a cut it ordered is dropped', () => {
-  const { armedWatts, ...old } = died().state;
+  const { probation, ...old } = died().state;
   const { state, effects } = resume(old, false, 0);
   assert.equal(state.recovery, null);
   assert.deepEqual(effects.map((e) => e.type), ['incident']);
@@ -368,37 +368,81 @@ test('a second death within two days is left to a person', () => {
 });
 
 // Healthy devices that sink to 0 W some time after being switched off, and draw
-// something for a while after a power cut. None may be cut again and again.
-for (const [warmMinutes, bootMinutes] of [
-  [35, 0],
-  [35, 1.5],
-  [120, 5],
-  [120, 120],
-  [600, 600],
+// something for a while after a power cut. Each is armed, so one cut is
+// expected. None may be cut again and again.
+for (const [warmMinutes, bootMinutes, everyDays] of [
+  [35, 0, 1],
+  [35, 0, 3],
+  [35, 1.5, 1],
+  [120, 0, 7],
+  [120, 5, 1],
+  [120, 120, 1],
+  [120, 120, 3],
+  [600, 600, 1],
 ] as const) {
-  test(`healthy 0 W standby after ${warmMinutes} min, ${bootMinutes} min of draw after a cut: one cut in two weeks`, () => {
-    const rig = new Rig();
-    let warm = 0;
+  test(`healthy 0 W standby after ${warmMinutes} min, ${bootMinutes} min of draw after a cut, used every ${everyDays} days: one cut`, () => {
+    const rig = armed();
+    let warm = warmMinutes * 4;
     let output = true;
-    for (let i = 0; i < 14 * 24 * 60 * 4; i++) {
+    for (let i = 0; i < 28 * 24 * 60 * 4; i++) {
       const hour = (i / 240) % 24;
-      const on = output && (hour < 2 || (hour >= 3 && hour < 4));
+      const on: boolean = output && Math.floor(i / 5760) % everyDays === 0 && ((hour >= 1 && hour < 2) || (hour >= 3 && hour < 4));
       if (on) warm = warmMinutes * 4;
       else if (output) warm -= 1;
       // Lost polls every night must not reset what was learned.
       if (i % 5760 === 5000) rig.at += 75_000;
-      const effects = rig.sample(!output ? 0 : on ? 86 : warm > 0 ? 2 : 0, output);
-      for (const e of effects) {
+      for (const e of rig.sample(!output ? 0 : on ? 86 : warm > 0 ? 2 : 0, output)) {
         if (e.type !== 'switch') continue;
         if (e.on && !output) warm = bootMinutes * 4;
         output = e.on;
       }
     }
-    assert.ok(rig.switches.filter((on) => !on).length <= 1, `cut ${rig.switches.length / 2} times`);
+    assert.deepEqual(rig.switches, [false, true]);
     assert.ok(rig.events.length <= 5, `nagged: ${rig.events}`);
     assert.equal(output, true);
   });
 }
+
+for (const [name, pause] of [
+  ['the plug is off every night', (rig: Rig) => rig.feed(8 * 60, 0, false)],
+  ['the plug is unreachable every night', (rig: Rig) => void (rig.at += 90 * MIN)],
+] as const) {
+  test(`a TV that dies every week is revived every week although ${name}`, () => {
+    const rig = armed();
+    for (let week = 0; week < 4; week++) {
+      rig.feed(2.25, 0).feed(5.25, 0, false);
+      for (let day = 0; day < 7; day++) {
+        rig.feed(12 * 60, 2).feed(3 * 60, 86);
+        pause(rig);
+      }
+      rig.feed(60, 2);
+    }
+    assert.equal(rig.switches.length, 8);
+  });
+}
+
+test('trust is not regained during a dry run at 0 W', () => {
+  const rig = died().feed(5.25, 0, false).feed(5, 2);
+  rig.cfg = { ...base, dryRun: true };
+  for (let day = 0; day < 4; day++) rig.feed(12 * 60, 2).feed(12 * 60, 0);
+  rig.cfg = base;
+  rig.state = resume(rig.state, false, rig.at).state;
+  rig.feed(5, 2).feed(5, 0);
+  assert.deepEqual(rig.switches, [false, true]);
+});
+
+test('a plug that is always switched back on: gives up', () => {
+  const rig = died().feed(24 * 60, 0);
+  assert.equal(rig.switches.length, 40);
+  assert.deepEqual(rig.events, ['death', 'cut_failed']);
+});
+
+test('a clock set back does not postpone trust', () => {
+  const rig = died().feed(5.25, 0, false).feed(5, 2);
+  rig.at -= 365 * 24 * 60 * MIN;
+  rig.feed(50 * 60, 2).feed(2.25, 0);
+  assert.deepEqual(rig.switches, [false, true, false]);
+});
 
 test('trust is not regained while nobody is watching or the plug is off', () => {
   const gap = died().feed(5.25, 0, false).feed(40, 2);

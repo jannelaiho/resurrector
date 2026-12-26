@@ -59,9 +59,11 @@ file starts in dry-run mode).
 
 - **It waits for proof.** 0 W only means death once the device has gone from at
   least 30 minutes of non-zero standby back to on. Until then nothing is switched.
-- **It tries once, then waits for trust.** After a power cut, the device must go
-  two days without sinking to 0 W before its power is cut again. If it is back at
-  0 W sooner, you get a message instead, and it has to prove itself from the start.
+- **It tries once, then waits for trust.** After a power cut, the device must be
+  seen drawing power for 48 hours before its power is cut again. Time with the plug
+  off or unreachable doesn't count, and lasting 0 W starts the count over. If it is
+  back at 0 W sooner, you get a message instead, and it has to prove itself from
+  the start; until then, 0 W is reported once more and not logged.
   This is there for devices whose healthy standby is 0 W, which this tool cannot
   help. It also means a TV that dies twice in two days needs you the second time.
 - **It leaves your plug alone.** If you switch the plug off, it stays off. The one
@@ -95,7 +97,7 @@ typo can't silently fall back to a default.
 | `timing.settleSeconds` | `60` | How long a new state must last to count |
 | `timing.armAfterSeconds` | `1800` | How long the proving standby must last |
 | `recovery.maxAttempts` | `1` | Power-cycles per death |
-| `recovery.trustAfterHours` | `48` | Time without 0 W needed before another cut |
+| `recovery.trustAfterHours` | `48` | Hours of drawing power needed before another cut |
 | `recovery.failsafe` | `true` | See above |
 | `notify.url`, `notify.format` | | Webhook, see below |
 | `database` | `resurrector.db` | Relative to the config file |

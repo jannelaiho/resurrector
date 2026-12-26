@@ -43,6 +43,8 @@ export interface Recovery {
   step: 'cut' | 'wait' | 'verify';
   /** We lost sight of the device before the cut, so its death must be proven again. */
   needsProof: boolean;
+  /** "Off" commands sent in this step. */
+  cuts: number;
   offSince: number | null;
   onSince: number | null;
   aliveSince: number | null;
@@ -75,11 +77,12 @@ export interface MachineState {
   /** A death seen in a dry run, waiting for a live attempt. */
   retry: Incident | null;
   /**
-   * Set by a power cut. Power is not cut again until the device has gone
-   * `trustAfterMs` without sinking to 0 W. This is what stops a healthy device
-   * with a 0 W standby from being cut over and over, however it got armed.
+   * How long the device has been seen drawing power since the last power cut or
+   * the last lasting 0 W, or null if it is trusted. Power is not cut again until
+   * this reaches `trustAfterMs`. That stops a healthy device with a 0 W standby
+   * from being cut over and over, however it got armed.
    */
-  probationSince: number | null;
+  probation: number | null;
   /** When the plug's failsafe timer from our last "off" is due, while it may still be running. */
   failsafeAt: number | null;
 }
@@ -109,7 +112,7 @@ export interface MachineConfig {
   dryRun: boolean;
 }
 
-export type NotifyEvent = 'death' | 'recovered' | 'failed' | 'self_recovered' | 'interrupted' | 'not_armed' | 'abandoned';
+export type NotifyEvent = 'death' | 'recovered' | 'failed' | 'self_recovered' | 'interrupted' | 'not_armed' | 'abandoned' | 'cut_failed';
 
 export type Effect =
   | { type: 'switch'; on: boolean }
@@ -125,6 +128,7 @@ export interface StepResult {
 const LOST_TRACK_MS = 60 * 60 * 1000;
 /** Two readings are too few to call something dead, however far apart they are. */
 const MIN_ZERO_SAMPLES = 3;
+const MAX_CUT_COMMANDS = 40;
 const FAILSAFE_GRACE_MS = 30_000;
 
 export function initialState(at: number): MachineState {
@@ -144,7 +148,7 @@ export function initialState(at: number): MachineState {
     recovery: null,
     incident: null,
     retry: null,
-    probationSince: null,
+    probation: null,
     failsafeAt: null,
   };
 }
@@ -158,8 +162,11 @@ export function resume(saved: Partial<MachineState>, dryRun: boolean, at: number
   // An older version may have saved fewer fields. Its arming was easier to fool,
   // so it does not count, and neither does a cut that was ordered because of it.
   const s: MachineState = { ...initialState(at), ...structuredClone(saved) };
-  const outdated = saved.armedWatts === undefined;
-  if (outdated) disarm(s);
+  const outdated = saved.probation === undefined;
+  if (outdated) {
+    disarm(s);
+    s.probation = 0;
+  }
   const effects: Effect[] = [];
   const abandonRecovery = (dryRun && s.recovery !== null) || (outdated && s.recovery?.step === 'cut');
   const retryDryRun = !dryRun && s.incident?.outcome === 'dry_run';
@@ -196,14 +203,17 @@ export function step(prev: MachineState, sample: Sample, cfg: MachineConfig): St
       if (s.recovery.step === 'verify') s.recovery.onSince = sample.at;
     }
   }
-  if (elapsed > LOST_TRACK_MS) {
-    restartProbation(s, sample.at);
-    if (s.alive) {
-      s.alive = null;
-      enter(s, 'UNKNOWN', sample.at);
-    }
+  if (elapsed > LOST_TRACK_MS && s.alive) {
+    s.alive = null;
+    enter(s, 'UNKNOWN', sample.at);
   }
   s.lastSampleAt = sample.at;
+
+  // Only time that we saw counts towards trust, and only with power flowing.
+  if (s.probation !== null && sample.output && sample.watts >= cfg.deadBelowWatts) {
+    if (elapsed > 0 && elapsed <= cfg.maxGapMs) s.probation += elapsed;
+    if (s.probation >= cfg.trustAfterMs) s.probation = null;
+  }
 
   // Proof against a lower threshold says nothing about readings above it.
   if (s.armedAt !== null && s.armedWatts < cfg.deadBelowWatts) disarm(s);
@@ -244,11 +254,6 @@ function provenDead(s: MachineState, at: number, cfg: MachineConfig): boolean {
   return at - s.zeroSince >= cfg.deadForMs && s.zeroCount >= MIN_ZERO_SAMPLES;
 }
 
-/** Something other than healthy use happened, so the wait for trust starts over. */
-function restartProbation(s: MachineState, at: number): void {
-  if (s.probationSince !== null) s.probationSince = at;
-}
-
 /**
  * Shelly does not document whether switching on cancels the failsafe timer. If
  * it does not, the timer turns the plug off again when it is due. `failsafeAt`
@@ -286,14 +291,12 @@ function stepPlugOff(s: MachineState, { at }: Sample): void {
   clearZero(s);
   s.standbyRunSince = null;
   s.standbyProven = false;
-  restartProbation(s, at);
   enter(s, 'PLUG_OFF', at);
 }
 
 function stepAlive(s: MachineState, { at, watts }: Sample, cfg: MachineConfig, effects: Effect[]): void {
   const kind = classify(watts, cfg);
   clearZero(s);
-  if (s.probationSince !== null && at - s.probationSince >= cfg.trustAfterMs) s.probationSince = null;
 
   // A dip that did not last: carry on where we were.
   if (s.phase === 'DEAD_SUSPECT') {
@@ -323,7 +326,7 @@ function stepAlive(s: MachineState, { at, watts }: Sample, cfg: MachineConfig, e
     if (at - s.standbyRunSince >= cfg.armAfterMs) s.standbyProven = true;
   } else {
     s.standbyRunSince = null;
-    if (s.phase === 'ON' && s.standbyProven && s.armedAt === null && s.probationSince === null) {
+    if (s.phase === 'ON' && s.standbyProven && s.armedAt === null && s.probation === null) {
       s.armedAt = at;
       s.armedWatts = cfg.deadBelowWatts;
     }
@@ -348,6 +351,7 @@ function stepZero(s: MachineState, { at }: Sample, cfg: MachineConfig, effects: 
   // This death has already been dealt with. Do not start over.
   if (s.incident) {
     enter(s, 'DEAD_CONFIRMED', at);
+    if (s.probation !== null) s.probation = 0;
     return;
   }
 
@@ -356,8 +360,9 @@ function stepZero(s: MachineState, { at }: Sample, cfg: MachineConfig, effects: 
 
   // A device whose healthy standby is 0 W looks exactly like a dead one. Until
   // this one has shown a non-zero standby, 0 W proves nothing.
+  const trusted = s.probation === null;
+  if (!trusted) s.probation = 0;
   if (s.armedAt === null) {
-    restartProbation(s, at);
     if (!s.unarmedNotified) {
       s.unarmedNotified = true;
       emitNotify(s, 'not_armed', effects);
@@ -380,16 +385,13 @@ function stepZero(s: MachineState, { at }: Sample, cfg: MachineConfig, effects: 
   clearZero(s);
   s.alive = null;
 
-  if (cfg.dryRun || s.probationSince !== null) {
+  if (cfg.dryRun || !trusted) {
     s.incident.outcome = cfg.dryRun ? 'dry_run' : 'too_soon';
-    if (!cfg.dryRun) {
-      disarm(s);
-      restartProbation(s, at);
-    }
+    if (!cfg.dryRun) disarm(s);
     enter(s, 'DEAD_CONFIRMED', at);
     emitIncident(s, effects);
   } else {
-    s.probationSince = at;
+    s.probation = 0;
     startAttempt(s, at, cfg, effects);
   }
   emitNotify(s, 'death', effects);
@@ -397,13 +399,14 @@ function stepZero(s: MachineState, { at }: Sample, cfg: MachineConfig, effects: 
 
 function startAttempt(s: MachineState, at: number, cfg: MachineConfig, effects: Effect[]): void {
   if (s.incident) s.incident.attempts += 1;
-  s.recovery = { step: 'cut', needsProof: false, offSince: null, onSince: null, aliveSince: null };
+  s.recovery = { step: 'cut', needsProof: false, cuts: 0, offSince: null, onSince: null, aliveSince: null };
   enter(s, 'RECOVERING', at);
   emitIncident(s, effects);
   cut(s, at, cfg, effects);
 }
 
 function cut(s: MachineState, at: number, cfg: MachineConfig, effects: Effect[]): void {
+  if (s.recovery) s.recovery.cuts = (s.recovery.cuts ?? 0) + 1;
   s.failsafeAt = cfg.failsafeMs === null ? null : at + cfg.failsafeMs;
   effects.push({ type: 'switch', on: false });
 }
@@ -436,6 +439,10 @@ function stepRecovery(
         s.incident = null;
         enter(s, 'UNKNOWN', at);
         stepAlive(s, sample, cfg, effects);
+      } else if (r.cuts >= MAX_CUT_COMMANDS) {
+        // Either the plug refuses, or something else keeps switching it back on.
+        finish(s, 'failed', 'cut_failed', effects);
+        enter(s, 'DEAD_CONFIRMED', at);
       } else if (!r.needsProof || provenDead(s, at, cfg)) {
         r.needsProof = false;
         clearZero(s);

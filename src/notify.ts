@@ -23,7 +23,7 @@ export function describe(n: Notification, offSeconds: number): string {
       if (incident?.outcome === 'dry_run') return `${died} Dry run, so the plug was left alone.`;
       if (incident?.outcome === 'too_soon') {
         return (
-          `${device} is at 0 W again too soon after the last power cut. If it is healthy, that is its normal standby. ` +
+          `${device} is at 0 W again, too soon after a recovery to be sure that it is dead. If it is healthy, that is its normal standby. ` +
           `If it is dead, it needs a person. ${UNTIL_PROVEN}`
         );
       }
@@ -33,6 +33,8 @@ export function describe(n: Notification, offSeconds: number): string {
       return `${device} is alive again.`;
     case 'failed':
       return `${device} is still dead after ${incident?.attempts ?? 0} power-cycle(s). It needs a person.`;
+    case 'cut_failed':
+      return `The plug for ${device} does not stay off when told to. ${device} is still dead and needs a person.`;
     case 'self_recovered':
       return `${device} came back by itself before the power was cut.`;
     case 'interrupted':
