@@ -13,7 +13,7 @@ main(() => {
 
   // A change must not be judged by its own version of the rules, or by an old one.
   git('fetch', '--quiet', 'origin', '+refs/heads/main:refs/remotes/origin/main');
-  if (git('diff', '--name-only', 'origin/main', '--', 'scripts')) {
+  if (git('diff', '--name-only', 'origin/main', '--', ':/scripts')) {
     refuse(`#${number} was not merged.`, [
       'Your scripts/ differs from main. Run this from an up-to-date main: git switch --detach origin/main',
     ]);

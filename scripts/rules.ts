@@ -74,21 +74,22 @@ export interface Review {
 }
 
 /**
- * The newest verdict, whatever commit it is for. Reviews are oldest first. A newer review that
- * objects, or tries to be a verdict and fails, is never skipped in favour of an older pass.
+ * The newest verdict, whatever commit it is for. Reviews are oldest first. A newer review with
+ * words of its own may be an objection, so an older pass doesn't count past it. A reply to a line
+ * comment is also a review, with an empty body, and only matters if it says "Blocking".
  */
 export function latestVerdict(reviews: Review[]): (Verdict & { fullCommit: string }) | null {
   for (const review of reviews.toReversed()) {
     if (!review.trusted) continue;
     const verdict = parseVerdict(review.body);
+    const objects = review.comments.some((c) => /^\W*blocking\b/im.test(c));
     if (review.state === 'CHANGES_REQUESTED') {
       return { commit: review.commit, base: '', blocking: true, fullCommit: review.commit };
     }
     if (verdict && review.commit.startsWith(verdict.commit)) {
-      return { ...verdict, fullCommit: review.commit };
+      return { ...verdict, blocking: verdict.blocking || objects, fullCommit: review.commit };
     }
-    if (/independent review|verdict/i.test(review.body)) return null;
-    if ([review.body, ...review.comments].some((t) => /^\W*blocking\b/im.test(t))) return null;
+    if (objects || review.body.trim() !== '') return null;
   }
   return null;
 }
@@ -163,7 +164,8 @@ export function gate(pr: PullFacts): string[] {
 
   const verdict = latestVerdict(pr.reviews);
   const review = `npm run review-pr -- ${pr.number}`;
-  if (!verdict) no.push(`No independent review. Give a fresh agent: ${review}`);
+  if (!verdict)
+    no.push(`The newest review is missing or not a verdict. Give a fresh agent: ${review}`);
   else if (verdict.fullCommit !== pr.head) {
     no.push(`The review is for an older commit. Have the reviewer read the changes: ${review}`);
   } else if (!verdict.blocking && verdict.base !== pr.base) {

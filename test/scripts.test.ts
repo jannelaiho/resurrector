@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import {
   badAuthors,
   closedIssue,
@@ -43,6 +44,11 @@ test('gate: a reviewed, green, routine change may merge', () => {
   assert.deepEqual(gate(ready), []);
 });
 
+test('gate: a reply to a line comment does not undo a pass', () => {
+  const reply = { ...review(HEAD), body: '', comments: ['Fixed.', 'Non-blocking: y'] };
+  assert.deepEqual(gate({ ...ready, reviews: [review(HEAD), reply] }), []);
+});
+
 const refusals: [string, Partial<PullFacts>, RegExp][] = [
   ['closed', { state: 'closed' }, /nothing to merge/],
   [
@@ -69,24 +75,29 @@ const refusals: [string, Partial<PullFacts>, RegExp][] = [
   [
     'a verdict about another commit than it is posted on',
     { reviews: [{ ...review(HEAD), body: verdict(OLD) }] },
-    /No independent review/,
+    /missing or not a verdict/,
   ],
   [
     'a newer verdict that cannot be read',
     { reviews: [review(HEAD), { ...review(HEAD), body: '**Verdict:** blocking findings' }] },
-    /No independent review/,
+    /missing or not a verdict/,
   ],
   [
     'a later objection in plain words',
-    { reviews: [review(HEAD), { ...review(HEAD), body: 'Blocking: cuts power' }] },
-    /No independent review/,
+    { reviews: [review(HEAD), { ...review(HEAD), body: 'This cuts power, do not merge' }] },
+    /missing or not a verdict/,
   ],
   [
     'a later objection in a line comment',
     {
       reviews: [review(HEAD), { ...review(HEAD), body: '', comments: ['**Blocking:** x'] }],
     },
-    /No independent review/,
+    /missing or not a verdict/,
+  ],
+  [
+    'a passing verdict with a blocking comment',
+    { reviews: [{ ...review(HEAD), comments: ['Blocking: x'] }] },
+    /blocking findings/,
   ],
   [
     'changes requested',
@@ -108,8 +119,12 @@ const refusals: [string, Partial<PullFacts>, RegExp][] = [
     },
     /ended as failure/,
   ],
-  ['no review', { reviews: [] }, /No independent review/],
-  ['review by an outsider', { reviews: [{ ...review(HEAD), trusted: false }] }, /No independent/],
+  ['no review', { reviews: [] }, /missing or not a verdict/],
+  [
+    'review by an outsider',
+    { reviews: [{ ...review(HEAD), trusted: false }] },
+    /missing or not a verdict/,
+  ],
   ['review of an older commit', { reviews: [review(OLD)] }, /older commit/],
   ['blocking review', { reviews: [review(HEAD, 'blocking findings')] }, /blocking findings/],
 ];
@@ -168,7 +183,7 @@ test('templates: missing, empty and unfilled sections are named', () => {
 });
 
 test('the demo shows a revival, and a dry run that switches nothing', () => {
-  const demo = new URL('../scripts/demo.ts', import.meta.url).pathname;
+  const demo = fileURLToPath(new URL('../scripts/demo.ts', import.meta.url));
   const run = (...args: string[]) =>
     execFileSync(process.execPath, [demo, ...args], { encoding: 'utf8' });
   assert.match(run(), /Switch commands sent: 2\. TV alive: true/);
