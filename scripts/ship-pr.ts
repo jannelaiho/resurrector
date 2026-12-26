@@ -14,7 +14,9 @@ main(() => {
   const pr = pullFacts(number);
   const reasons = gate(pr);
   if (reasons.length > 0) refuse(`#${number} was not merged.`, reasons);
-  if (values['dry-run']) return console.log(`#${number} may merge. Nothing was done.`);
+  // npm keeps the flag for itself when someone forgets the "--" before it.
+  const dryRun = values['dry-run'] || process.env.npm_config_dry_run === 'true';
+  if (dryRun) return console.log(`#${number} may merge. Nothing was done.`);
 
   if (pr.draft) {
     try {

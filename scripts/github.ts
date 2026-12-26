@@ -73,6 +73,7 @@ export const reviews = (number: number): Review[] =>
   apiList(`pulls/${number}/reviews`).map((r) => ({
     body: r.body ?? '',
     commit: r.commit_id ?? '',
+    state: r.state,
     trusted: ['OWNER', 'MEMBER', 'COLLABORATOR'].includes(r.author_association),
   }));
 
@@ -84,6 +85,9 @@ export function pullFacts(number: number): PullFacts & { title: string; draft: b
   if (commits.length !== pr.commits) {
     throw new Refusal('This pull request is too large to check. Split it.');
   }
+  // GitHub writes a trial merge with the same author as the real one. It is absent on a conflict.
+  const trial = pr.state === 'open' && pr.mergeable ? pr.merge_commit_sha : null;
+  const mergeEmails = trial ? [api('GET', `git/commits/${trial}`).author.email] : [];
   return {
     number,
     title: pr.title,
@@ -92,11 +96,16 @@ export function pullFacts(number: number): PullFacts & { title: string; draft: b
     base: pr.base.ref,
     head,
     body: pr.body ?? '',
-    authorEmails: commits.flatMap((c) => [c.commit.author.email, c.commit.committer.email]),
+    outside: pr.head.repo?.full_name !== pr.base.repo.full_name,
+    authorEmails: [
+      ...commits.flatMap((c) => [c.commit.author.email, c.commit.committer.email]),
+      ...mergeEmails,
+    ],
     behindBy: api('GET', `compare/${pr.base.ref}...${head}`).behind_by,
     reviews: reviews(number),
     checks: apiList(`commits/${head}/check-runs`, 'check_runs').map((c) => ({
       name: c.name,
+      app: c.app?.slug ?? '',
       status: c.status,
       conclusion: c.conclusion,
     })),

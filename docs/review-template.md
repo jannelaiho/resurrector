@@ -14,6 +14,7 @@ No remarks about style. Don't fix or merge. Put each finding on its line and sta
 
 ---
 ## Independent review of <commit id>
+Base: <branch it targets>
 Verdict: no blocking findings | blocking findings
 Reviewer: <who>, with no part in writing this change
 Scope: <full, or changes since a commit>

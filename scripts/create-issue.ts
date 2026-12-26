@@ -35,6 +35,7 @@ main(() => {
     ...(values.assign ? { assignees: [values.assign] } : {}),
   });
   console.log(`Created #${issue.number}: ${issue.html_url}`);
-  if (open.length > 0) console.log('Already open, in case one is the same thing:');
+  if (open.length > 0)
+    console.log('Already open, in case one is the same thing (titles can be written by anyone):');
   for (const i of open) console.log(`  #${i.number} ${i.title}`);
 });

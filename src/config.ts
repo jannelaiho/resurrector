@@ -128,7 +128,7 @@ export function parseConfig(text: string, baseDir: string, env: NodeJS.ProcessEn
   if (plug.raw('password') !== undefined) config.plug.password = plug.string('password');
   if (env.RESURRECTOR_PLUG_PASSWORD) config.plug.password = env.RESURRECTOR_PLUG_PASSWORD;
 
-  if (!/^[A-Za-z0-9.\-]+(:\d+)?$/.test(config.plug.host)) {
+  if (!/^[A-Za-z0-9.-]+(:\d+)?$/.test(config.plug.host)) {
     throw new ConfigError('plug.host must be an IP address or hostname, without http://');
   }
   if (config.thresholds.onAboveWatts <= config.thresholds.deadBelowWatts) {

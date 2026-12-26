@@ -1,6 +1,6 @@
 ---
 name: Task
-about: Anything an agent or Janne should build, fix or find out
+about: Something to build, fix or find out
 ---
 ## Goal
 <what the user gets, in one or two sentences>

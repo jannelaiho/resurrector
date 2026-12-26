@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import {
   badAuthors,
   closedIssue,
+  findingProblems,
   gate,
   latestVerdict,
   type PullFacts,
@@ -14,10 +15,11 @@ import {
 const HEAD = 'a'.repeat(40);
 const OLD = 'b'.repeat(40);
 const verdict = (commit: string, result = 'no blocking findings') =>
-  `## Independent review of ${commit.slice(0, 7)}\nVerdict: ${result}\nReviewer: x`;
+  `## Independent review of ${commit.slice(0, 7)}\nBase: main\nVerdict: ${result}\nReviewer: x`;
 const review = (commit: string, result?: string) => ({
   body: verdict(commit, result),
   commit,
+  state: 'COMMENTED',
   trusted: true,
 });
 
@@ -27,10 +29,11 @@ const ready: PullFacts = {
   base: 'main',
   head: HEAD,
   body: 'Closes #3\n',
+  outside: false,
   authorEmails: ['noreply@anthropic.com'],
   behindBy: 0,
   reviews: [review(HEAD)],
-  checks: [{ name: 'test', status: 'completed', conclusion: 'success' }],
+  checks: [{ name: 'test', app: 'github-actions', status: 'completed', conclusion: 'success' }],
 };
 
 test('gate: a reviewed, green, routine change may merge', () => {
@@ -39,19 +42,53 @@ test('gate: a reviewed, green, routine change may merge', () => {
 
 const refusals: [string, Partial<PullFacts>, RegExp][] = [
   ['closed', { state: 'closed' }, /nothing to merge/],
-  ['stacked on another branch', { base: 'feature' }, /targets feature/],
+  [
+    'stacked on another branch',
+    {
+      base: 'feature',
+      reviews: [{ ...review(HEAD), body: verdict(HEAD).replace('main', 'feature') }],
+    },
+    /targets feature/,
+  ],
   ['no issue', { body: 'Hello' }, /names no issue/],
   ['personal address', { authorEmails: ['someone@example.com'] }, /personal/],
   ['behind main', { behindBy: 1 }, /behind main/],
   ['no CI', { checks: [] }, /has not run/],
+  ['only another app', { checks: [{ ...ready.checks[0]!, app: 'other' }] }, /has not run/],
+  ['from a fork', { outside: true }, /comes from outside/],
+  [
+    'reviewed against another base',
+    { reviews: [{ ...review(HEAD), body: verdict(HEAD).replace('main', 'feature') }] },
+    /compared it with feature/,
+  ],
+  [
+    'a verdict about another commit than it is posted on',
+    { reviews: [{ ...review(HEAD), body: verdict(OLD) }] },
+    /No independent review/,
+  ],
+  [
+    'a newer verdict that cannot be read',
+    { reviews: [review(HEAD), { ...review(HEAD), body: '**Verdict:** blocking findings' }] },
+    /No independent review/,
+  ],
+  [
+    'changes requested',
+    { reviews: [review(HEAD), { ...review(HEAD), body: '', state: 'CHANGES_REQUESTED' }] },
+    /blocking findings/,
+  ],
   [
     'running CI',
-    { checks: [{ name: 't', status: 'in_progress', conclusion: null }] },
+    { checks: [{ name: 't', app: 'github-actions', status: 'in_progress', conclusion: null }] },
     /still running/,
   ],
   [
     'failed CI',
-    { checks: [...ready.checks, { name: 't', status: 'completed', conclusion: 'failure' }] },
+    {
+      checks: [
+        ...ready.checks,
+        { name: 't', app: 'github-actions', status: 'completed', conclusion: 'failure' },
+      ],
+    },
     /ended as failure/,
   ],
   ['no review', { reviews: [] }, /No independent review/],
@@ -79,8 +116,16 @@ test('an unfilled or vague verdict is not a verdict', () => {
   assert.equal(parseVerdict(`${verdict(HEAD)}\nVerdict: blocking findings`), null);
   assert.deepEqual(parseVerdict(verdict(HEAD).replaceAll('\n', '\r\n')), {
     commit: 'aaaaaaa',
+    base: 'main',
     blocking: false,
   });
+});
+
+test('findings must agree with the verdict', () => {
+  assert.deepEqual(findingProblems(false, ['Non-blocking: a']), []);
+  assert.deepEqual(findingProblems(true, ['Blocking: a']), []);
+  assert.equal(findingProblems(false, ['Blocking: a']).length, 1);
+  assert.equal(findingProblems(true, ['Hm']).length, 1);
 });
 
 test('commit addresses: only noreply ones pass', () => {
