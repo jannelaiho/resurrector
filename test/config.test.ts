@@ -13,12 +13,15 @@ test('defaults', () => {
 });
 
 test('JSON works too, and the environment wins for the password', () => {
-  const c = parseConfig('{"plug":{"host":"p","password":"a"}}', '/', { RESURRECTOR_PLUG_PASSWORD: 'b' });
+  const c = parseConfig('{"plug":{"host":"p","password":"a"}}', '/', {
+    RESURRECTOR_PLUG_PASSWORD: 'b',
+  });
   assert.equal(c.plug.password, 'b');
 });
 
 test('the allowed gap covers two timed-out polls, but is never longer than the proof', () => {
-  const gap = (yaml: string) => machineConfig(parseConfig(`plug: { host: p }\n${yaml}`, '/'), false).maxGapMs;
+  const gap = (yaml: string) =>
+    machineConfig(parseConfig(`plug: { host: p }\n${yaml}`, '/'), false).maxGapMs;
   assert.ok(gap('') >= 55_000);
   assert.equal(gap('timing: { pollSeconds: 60 }'), 120_000);
 });
@@ -43,5 +46,6 @@ for (const [yaml, message] of [
   ['plug: [1]', /plug must be a mapping/],
   ['plug: {', /not valid YAML/],
 ] as const) {
-  test(`rejects ${JSON.stringify(yaml)}`, () => assert.throws(() => parseConfig(yaml, '/'), message));
+  test(`rejects ${JSON.stringify(yaml)}`, () =>
+    assert.throws(() => parseConfig(yaml, '/'), message));
 }

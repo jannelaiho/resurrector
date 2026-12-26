@@ -123,7 +123,10 @@ test('an unreachable plug and refused commands are retried', async (t) => {
 });
 
 test('a dry run started during a live recovery never switches, and says so', async (t) => {
-  const { fake, store, events, start, run, evening } = await setup(t, 'recovery: { failsafe: false }');
+  const { fake, store, events, start, run, evening } = await setup(
+    t,
+    'recovery: { failsafe: false }',
+  );
   const live = start();
   await evening(live);
   fake.dead = true;
@@ -144,7 +147,10 @@ test('a plug that keeps its failsafe timer does not leave the TV off', async (t)
   await run(daemon, 30);
   assert.equal(fake.output, true);
   assert.deepEqual(events, ['death', 'recovered']);
-  assert.deepEqual(fake.switchCalls.map((c) => c.on), [false, true, true]);
+  assert.deepEqual(
+    fake.switchCalls.map((c) => c.on),
+    [false, true, true],
+  );
 });
 
 test('an unreachable plug is reported once, and again when it is back', async (t) => {
@@ -244,8 +250,13 @@ test('webhook: formats and retry', async (t) => {
   await send({ url, format: 'text' }, n, 'hello', [1]);
   assert.equal(seen.length, 2);
   assert.equal(seen[1]!.body, 'hello');
-  assert.deepEqual(JSON.parse(buildRequest({ url, format: 'discord' }, n, 'hello').body), { content: 'hello' });
-  assert.equal(JSON.parse(buildRequest({ url, format: 'json' }, n, 'hello').body).event, 'recovered');
+  assert.deepEqual(JSON.parse(buildRequest({ url, format: 'discord' }, n, 'hello').body), {
+    content: 'hello',
+  });
+  assert.equal(
+    JSON.parse(buildRequest({ url, format: 'json' }, n, 'hello').body).event,
+    'recovered',
+  );
   server.closeAllConnections();
   await assert.rejects(send({ url: 'http://127.0.0.1:1/', format: 'json' }, n, 'x', []));
 });

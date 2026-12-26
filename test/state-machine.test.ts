@@ -2,7 +2,13 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { machineConfig, parseConfig } from '../src/config.ts';
-import { initialState, resume, step, type Effect, type MachineState } from '../src/state-machine.ts';
+import {
+  initialState,
+  resume,
+  step,
+  type Effect,
+  type MachineState,
+} from '../src/state-machine.ts';
 
 const base = machineConfig(parseConfig('plug: { host: plug }', '/'), false);
 const MIN = 60_000;
@@ -106,7 +112,9 @@ test('commands are repeated until the plug obeys', () => {
 });
 
 test('still dead after recovery: gives up and does not loop', () => {
-  const rig = died().feed(5.25, 0, false).feed(24 * 60, 0);
+  const rig = died()
+    .feed(5.25, 0, false)
+    .feed(24 * 60, 0);
   assert.equal(rig.state.phase, 'DEAD_CONFIRMED');
   assert.deepEqual(rig.switches, [false, true]);
   assert.deepEqual(rig.events, ['death', 'failed']);
@@ -189,7 +197,10 @@ test('resume: live continues a recovery, dry run drops it', () => {
   assert.ok(resume(state, false, 1).state.recovery);
   const dry = resume(state, true, 1);
   assert.equal(dry.state.recovery, null);
-  assert.deepEqual(dry.effects.map((e) => e.type), ['incident', 'notify']);
+  assert.deepEqual(
+    dry.effects.map((e) => e.type),
+    ['incident', 'notify'],
+  );
 });
 
 test('resume: a death only seen in a dry run gets a real attempt', () => {
@@ -200,7 +211,11 @@ test('resume: a death only seen in a dry run gets a real attempt', () => {
   const seen = rig.lastIncident!;
   rig.feed(2.25, 0);
   assert.deepEqual(rig.switches, [false]);
-  assert.deepEqual(rig.lastIncident, { ...seen, attempts: 1, outcome: 'recovering' }, 'still the same death');
+  assert.deepEqual(
+    rig.lastIncident,
+    { ...seen, attempts: 1, outcome: 'recovering' },
+    'still the same death',
+  );
 });
 
 test('a death only seen in a dry run is closed if the device wakes up instead', () => {
@@ -341,7 +356,11 @@ test('state saved by an older version: its arming does not count', () => {
   assert.deepEqual(rig.switches, []);
   rig.feed(40, 2).feed(5, 86);
   assert.equal(rig.state.armedAt, null, 'needs 48 powered hours too');
-  rig.feed(48 * 60, 2).feed(5, 86).feed(40, 2).feed(2.25, 0);
+  rig
+    .feed(48 * 60, 2)
+    .feed(5, 86)
+    .feed(40, 2)
+    .feed(2.25, 0);
   assert.deepEqual(rig.switches, [false]);
 });
 
@@ -374,7 +393,10 @@ test('a TV that dies every week is revived every week', () => {
 });
 
 test('a second death within two days is left to a person', () => {
-  const rig = died().feed(5.25, 0, false).feed(24 * 60, 2).feed(10, 0);
+  const rig = died()
+    .feed(5.25, 0, false)
+    .feed(24 * 60, 2)
+    .feed(10, 0);
   assert.deepEqual(rig.switches, [false, true]);
   assert.equal(rig.lastIncident!.outcome, 'too_soon');
   assert.equal(rig.state.phase, 'DEAD_CONFIRMED');
@@ -399,7 +421,10 @@ for (const [warmMinutes, bootMinutes, everyDays] of [
     let output = true;
     for (let i = 0; i < 28 * 24 * 60 * 4; i++) {
       const hour = (i / 240) % 24;
-      const on: boolean = output && Math.floor(i / 5760) % everyDays === 0 && ((hour >= 1 && hour < 2) || (hour >= 3 && hour < 4));
+      const on: boolean =
+        output &&
+        Math.floor(i / 5760) % everyDays === 0 &&
+        ((hour >= 1 && hour < 2) || (hour >= 3 && hour < 4));
       if (on) warm = warmMinutes * 4;
       else if (output) warm -= 1;
       // Lost polls every night must not reset what was learned.
@@ -512,7 +537,12 @@ test('trust is not regained while nobody is watching or the plug is off', () => 
   gap.at += 72 * 60 * MIN;
   gap.feed(60, 2).feed(3, 0);
   assert.equal(gap.lastIncident!.outcome, 'too_soon');
-  const off = died().feed(5.25, 0, false).feed(40, 2).feed(72 * 60, 0, false).feed(60, 2).feed(3, 0);
+  const off = died()
+    .feed(5.25, 0, false)
+    .feed(40, 2)
+    .feed(72 * 60, 0, false)
+    .feed(60, 2)
+    .feed(3, 0);
   assert.equal(off.lastIncident!.outcome, 'too_soon');
 });
 

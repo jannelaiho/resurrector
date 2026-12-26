@@ -115,7 +115,15 @@ export interface MachineConfig {
   dryRun: boolean;
 }
 
-export type NotifyEvent = 'death' | 'recovered' | 'failed' | 'self_recovered' | 'interrupted' | 'not_armed' | 'abandoned' | 'cut_failed';
+export type NotifyEvent =
+  | 'death'
+  | 'recovered'
+  | 'failed'
+  | 'self_recovered'
+  | 'interrupted'
+  | 'not_armed'
+  | 'abandoned'
+  | 'cut_failed';
 
 export type Effect =
   | { type: 'switch'; on: boolean }
@@ -231,7 +239,8 @@ export function step(prev: MachineState, sample: Sample, cfg: MachineConfig): St
 
   forgetFailsafe(s, sample);
 
-  if (s.recovery?.step === 'cut' && !s.recovery.needsProof) s.recovery.ignoredMs = (s.recovery.ignoredMs ?? 0) + watched;
+  if (s.recovery?.step === 'cut' && !s.recovery.needsProof)
+    s.recovery.ignoredMs = (s.recovery.ignoredMs ?? 0) + watched;
 
   if (failsafeMisfired(s, sample)) effects.push({ type: 'switch', on: true });
   else if (s.recovery) stepRecovery(s, s.recovery, sample, cfg, effects);
@@ -307,7 +316,12 @@ function stepPlugOff(s: MachineState, { at }: Sample): void {
   enter(s, 'PLUG_OFF', at);
 }
 
-function stepAlive(s: MachineState, { at, watts }: Sample, cfg: MachineConfig, effects: Effect[]): void {
+function stepAlive(
+  s: MachineState,
+  { at, watts }: Sample,
+  cfg: MachineConfig,
+  effects: Effect[],
+): void {
   const kind = classify(watts, cfg);
   clearZero(s);
 

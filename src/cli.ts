@@ -36,7 +36,9 @@ async function run(config: Config, dryRun: boolean): Promise<void> {
   for (const s of ['SIGINT', 'SIGTERM'] as const) process.once(s, () => stop.abort());
   const print = (line: string) => console.log(`${localTime(Date.now())}  ${line}`);
   try {
-    await new Daemon({ plug: new ShellyPlug(config.plug), store, config, dryRun, print }).run(stop.signal);
+    await new Daemon({ plug: new ShellyPlug(config.plug), store, config, dryRun, print }).run(
+      stop.signal,
+    );
   } finally {
     store.close();
   }
@@ -45,7 +47,9 @@ async function run(config: Config, dryRun: boolean): Promise<void> {
 async function check(config: Config, seconds: number): Promise<void> {
   const plug = new ShellyPlug(config.plug);
   const info = await plug.getDeviceInfo();
-  console.log(`Plug:   ${info.id} (model ${info.model}, generation ${info.gen}, firmware ${info.firmware})`);
+  console.log(
+    `Plug:   ${info.id} (model ${info.model}, generation ${info.gen}, firmware ${info.firmware})`,
+  );
 
   const watts: number[] = [];
   const end = Date.now() + seconds * 1000;
@@ -64,13 +68,22 @@ async function check(config: Config, seconds: number): Promise<void> {
   console.log(`Output: on, drawing ${min === max ? max : `${min} to ${max}`} W`);
 
   const settings = await plug.getSwitchConfig();
-  if (settings.auto_off === true) console.log('WARNING: the plug has auto-off enabled, which will cut the power by itself.');
+  if (settings.auto_off === true)
+    console.log('WARNING: the plug has auto-off enabled, which will cut the power by itself.');
   const autoOn = settings.auto_on_delay;
-  if (settings.auto_on === true && typeof autoOn === 'number' && autoOn < config.timing.offSeconds) {
-    console.log(`WARNING: the plug has auto-on after ${autoOn}s, which will end the power cut early.`);
+  if (
+    settings.auto_on === true &&
+    typeof autoOn === 'number' &&
+    autoOn < config.timing.offSeconds
+  ) {
+    console.log(
+      `WARNING: the plug has auto-on after ${autoOn}s, which will end the power cut early.`,
+    );
   }
   if (settings.initial_state === 'off') {
-    console.log('WARNING: the plug stays off after a power failure. Set its power-on default to "on" in the Shelly app.');
+    console.log(
+      'WARNING: the plug stays off after a power failure. Set its power-on default to "on" in the Shelly app.',
+    );
   }
 
   const { deadBelowWatts, onAboveWatts } = config.thresholds;
@@ -80,14 +93,19 @@ async function check(config: Config, seconds: number): Promise<void> {
         'is too low to tell apart from death, and this tool cannot help.',
     );
   } else if (min < deadBelowWatts) {
-    console.log(`WARNING: readings dip below ${deadBelowWatts} W (thresholds.deadBelowWatts). Consider lowering it.`);
+    console.log(
+      `WARNING: readings dip below ${deadBelowWatts} W (thresholds.deadBelowWatts). Consider lowering it.`,
+    );
   } else {
-    console.log(`Looks like: ${min >= onAboveWatts ? 'on' : max < onAboveWatts ? 'standby' : 'changing between on and standby'}`);
+    console.log(
+      `Looks like: ${min >= onAboveWatts ? 'on' : max < onAboveWatts ? 'standby' : 'changing between on and standby'}`,
+    );
   }
 }
 
 function openExisting(config: Config): Store {
-  if (!existsSync(config.database)) throw new Error(`no log yet at ${config.database}; start "resurrector run" first`);
+  if (!existsSync(config.database))
+    throw new Error(`no log yet at ${config.database}; start "resurrector run" first`);
   return new Store(config.database, config.device);
 }
 
@@ -113,14 +131,21 @@ async function main(argv: string[]): Promise<void> {
   const [command, arg, ...extra] = positionals;
   if (values.help) return console.log(USAGE);
   if (!command) throw new UsageError('which command?');
-  if (extra.length > 0 || (arg !== undefined && command !== 'trace')) throw new UsageError('too many arguments');
+  if (extra.length > 0 || (arg !== undefined && command !== 'trace'))
+    throw new UsageError('too many arguments');
 
   // An option that does nothing here is a mistake, and "--dry-run" must never be ignored silently.
-  const allowed: Record<string, string[]> = { run: ['dry-run'], check: ['seconds'], log: ['limit', 'json'], trace: [] };
+  const allowed: Record<string, string[]> = {
+    run: ['dry-run'],
+    check: ['seconds'],
+    log: ['limit', 'json'],
+    trace: [],
+  };
   const own = allowed[command];
   if (!own) throw new UsageError(`unknown command: ${command}`);
   for (const key of Object.keys(values)) {
-    if (key !== 'config' && !own.includes(key)) throw new UsageError(`--${key} does not apply to "${command}"`);
+    if (key !== 'config' && !own.includes(key))
+      throw new UsageError(`--${key} does not apply to "${command}"`);
   }
 
   const seconds = positiveInt(values.seconds, 30, '--seconds');
@@ -141,8 +166,12 @@ async function main(argv: string[]): Promise<void> {
     const incident = store.incident(id);
     if (!incident) throw new Error(`no incident ${id}`);
     const after = 10 * 60 * 1000;
-    const samples = store.samples(incident.deadSince - 60 * 60 * 1000, (incident.revivedAt ?? incident.detectedAt) + after);
-    if (samples.length === 0) throw new Error(`samples for incident ${id} are gone (kept for ${config.traceDays} days)`);
+    const samples = store.samples(
+      incident.deadSince - 60 * 60 * 1000,
+      (incident.revivedAt ?? incident.detectedAt) + after,
+    );
+    if (samples.length === 0)
+      throw new Error(`samples for incident ${id} are gone (kept for ${config.traceDays} days)`);
     console.log(formatTrace(samples));
   } finally {
     store.close();

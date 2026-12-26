@@ -46,4 +46,8 @@ const zeroStandbyEvening: Segment[] = [
   [35, 9, 3],
   [120, 0, 0],
 ];
-write('synthetic-zero-standby', [...zeroStandbyEvening, ...zeroStandbyEvening, ...zeroStandbyEvening]);
+write('synthetic-zero-standby', [
+  ...zeroStandbyEvening,
+  ...zeroStandbyEvening,
+  ...zeroStandbyEvening,
+]);

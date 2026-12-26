@@ -31,7 +31,8 @@ export function digestHeader(
   challenge: string,
   request: { method: string; uri: string; password: string; cnonce: string },
 ): string {
-  const field = (name: string) => new RegExp(`\\b${name}=(?:"([^"]*)"|([^\\s,]+))`, 'i').exec(challenge);
+  const field = (name: string) =>
+    new RegExp(`\\b${name}=(?:"([^"]*)"|([^\\s,]+))`, 'i').exec(challenge);
   const get = (name: string) => {
     const m = field(name);
     return m?.[1] ?? m?.[2];
@@ -59,7 +60,12 @@ export class ShellyPlug implements Plug {
   #timeoutMs: number;
   #nextId = 1;
 
-  constructor(opts: { host: string; switchId: number; password: string | null; timeoutMs?: number }) {
+  constructor(opts: {
+    host: string;
+    switchId: number;
+    password: string | null;
+    timeoutMs?: number;
+  }) {
     this.#host = opts.host;
     this.#switchId = opts.switchId;
     this.#password = opts.password;
@@ -68,9 +74,15 @@ export class ShellyPlug implements Plug {
 
   async getStatus(): Promise<PlugStatus> {
     const r = await this.#call('Switch.GetStatus', { id: this.#switchId });
-    if (typeof r.output !== 'boolean') throw new Error('plug did not report whether its output is on');
-    if (typeof r.apower !== 'number') throw new Error('plug does not report power, so it cannot be used here');
-    return { output: r.output, watts: Math.abs(r.apower), timerRunning: r.timer_started_at !== undefined };
+    if (typeof r.output !== 'boolean')
+      throw new Error('plug did not report whether its output is on');
+    if (typeof r.apower !== 'number')
+      throw new Error('plug does not report power, so it cannot be used here');
+    return {
+      output: r.output,
+      watts: Math.abs(r.apower),
+      timerRunning: r.timer_started_at !== undefined,
+    };
   }
 
   async setOutput(on: boolean, revertAfterSeconds?: number): Promise<void> {
@@ -83,7 +95,12 @@ export class ShellyPlug implements Plug {
 
   async getDeviceInfo(): Promise<DeviceInfo> {
     const r = await this.#call('Shelly.GetDeviceInfo', {});
-    return { id: String(r.id), model: String(r.model), gen: Number(r.gen), firmware: String(r.ver) };
+    return {
+      id: String(r.id),
+      model: String(r.model),
+      gen: Number(r.gen),
+      firmware: String(r.ver),
+    };
   }
 
   async getSwitchConfig(): Promise<Record<string, unknown>> {
@@ -99,7 +116,10 @@ export class ShellyPlug implements Plug {
       await res.body?.cancel();
       if (this.#password === null) throw new Error('plug is password protected; set plug.password');
       const cnonce = randomBytes(8).toString('hex');
-      res = await this.#post(body, digestHeader(challenge, { method: 'POST', uri: '/rpc', password: this.#password, cnonce }));
+      res = await this.#post(
+        body,
+        digestHeader(challenge, { method: 'POST', uri: '/rpc', password: this.#password, cnonce }),
+      );
       if (res.status === 401) {
         await res.body?.cancel();
         throw new Error('plug rejected the password');
@@ -112,7 +132,8 @@ export class ShellyPlug implements Plug {
     } catch {
       throw new Error(`${method}: unexpected answer from plug (HTTP ${res.status})`);
     }
-    if (frame?.error) throw new Error(`${method}: ${frame.error.message ?? 'error'} (${frame.error.code ?? '?'})`);
+    if (frame?.error)
+      throw new Error(`${method}: ${frame.error.message ?? 'error'} (${frame.error.code ?? '?'})`);
     if (!res.ok || typeof frame?.result !== 'object' || frame.result === null) {
       throw new Error(`${method}: unexpected answer from plug (HTTP ${res.status})`);
     }
@@ -123,13 +144,17 @@ export class ShellyPlug implements Plug {
     try {
       return await fetch(`http://${this.#host}/rpc`, {
         method: 'POST',
-        headers: { 'content-type': 'application/json', ...(authorization ? { authorization } : {}) },
+        headers: {
+          'content-type': 'application/json',
+          ...(authorization ? { authorization } : {}),
+        },
         body,
         signal: AbortSignal.timeout(this.#timeoutMs),
       });
     } catch (err) {
       const e = err as Error & { cause?: { code?: string; message?: string } };
-      const why = e.name === 'TimeoutError' ? 'timed out' : (e.cause?.code ?? e.cause?.message ?? e.message);
+      const why =
+        e.name === 'TimeoutError' ? 'timed out' : (e.cause?.code ?? e.cause?.message ?? e.message);
       throw new Error(`cannot reach plug at ${this.#host}: ${why}`);
     }
   }
