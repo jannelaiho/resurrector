@@ -456,7 +456,8 @@ function stepRecovery(
         (r.restarts ?? 0) > MAX_CUT_RESTARTS ||
         (!r.needsProof && (r.cuts ?? 0) >= MIN_CUTS && (r.ignoredMs ?? 0) >= GIVE_UP_CUT_MS)
       ) {
-        // Either the plug refuses, or something else keeps switching it back on.
+        // The plug refuses, something else keeps switching it back on, or it keeps
+        // vanishing and may have obeyed unseen.
         finish(s, 'failed', 'cut_failed', effects);
         enter(s, 'DEAD_CONFIRMED', at);
       } else if (!r.needsProof || provenDead(s, at, cfg)) {

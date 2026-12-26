@@ -96,7 +96,7 @@ typo can't silently fall back to a default.
 | `timing.verifySeconds` | `180` | How long the device gets to come back |
 | `timing.settleSeconds` | `60` | How long a new state must last to count |
 | `timing.armAfterSeconds` | `1800` | How long the proving standby must last |
-| `recovery.maxAttempts` | `1` | Power-cycles per death |
+| `recovery.maxAttempts` | `1` | Power-cycles per death. Up to four times as many if the plug loses contact during each |
 | `recovery.trustAfterHours` | `48` | Hours of drawing power needed before another cut |
 | `recovery.failsafe` | `true` | See above |
 | `notify.url`, `notify.format` | | Webhook, see below |
