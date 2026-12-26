@@ -41,9 +41,8 @@ export const creditsAi = (text: string): boolean =>
 
 const stripComments = (text: string) => text.replace(/<!--[\s\S]*?-->/g, '');
 
-export function closedIssue(body: string): number | null {
-  const match = /^Closes #(\d+)\s*$/m.exec(stripComments(body));
-  return match ? Number(match[1]) : null;
+export function closedIssues(body: string): number[] {
+  return [...stripComments(body).matchAll(/^Closes #(\d+)\s*$/gm)].map((m) => Number(m[1]));
 }
 
 /** What is missing from a text that should follow a template. */
@@ -161,6 +160,9 @@ export interface Check {
   conclusion: string | null;
 }
 
+export const isBrokenMain = (issue: { title: string; user: { login: string } }): boolean =>
+  issue.title === BROKEN_MAIN.title && issue.user.login === BROKEN_MAIN.author;
+
 /** Splits checks into those that failed and those to wait for. */
 export function checkProblems(checks: Check[]): { failed: string[]; waiting: string[] } {
   const failed: string[] = [];
@@ -189,10 +191,10 @@ export function gate(pr: PullFacts): string[] {
     no.push(`It targets ${pr.base}. Merge that branch first, then point this one at main.`);
   }
   no.push(...titleProblems(pr.title));
-  if (pr.brokenMain !== null && closedIssue(pr.body) !== pr.brokenMain) {
+  if (pr.brokenMain !== null && !closedIssues(pr.body).includes(pr.brokenMain)) {
     no.push(`main is broken. Help with #${pr.brokenMain}, or wait until it is closed.`);
   }
-  if (closedIssue(pr.body) === null) {
+  if (closedIssues(pr.body).length === 0) {
     no.push('It names no issue. Add a line "Closes #N" to the description.');
   }
 
