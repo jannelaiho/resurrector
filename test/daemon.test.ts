@@ -35,13 +35,21 @@ async function setup(t: TestContext, yaml = '') {
       fake.advance(15_000);
     }
   };
-  return { fake, store, events, start, run, config };
+  /** A standby, some viewing, and an hour of standby: armed and idle. */
+  const evening = async (daemon: Daemon) => {
+    await run(daemon, 40);
+    fake.aliveWatts = 86;
+    await run(daemon, 5);
+    fake.aliveWatts = 2;
+    await run(daemon, 60);
+  };
+  return { fake, store, events, start, run, evening, config };
 }
 
 test('end to end: TV dies in standby and is brought back', async (t) => {
-  const { fake, store, events, start, run } = await setup(t);
+  const { fake, store, events, start, run, evening } = await setup(t);
   const daemon = start();
-  await run(daemon, 60);
+  await evening(daemon);
   fake.dead = true;
   await run(daemon, 15);
 
@@ -62,9 +70,9 @@ test('end to end: TV dies in standby and is brought back', async (t) => {
 });
 
 test('dry run: logs the death and never switches', async (t) => {
-  const { fake, store, events, start, run } = await setup(t);
+  const { fake, store, events, start, run, evening } = await setup(t);
   const daemon = start(true);
-  await run(daemon, 60);
+  await evening(daemon);
   fake.dead = true;
   await run(daemon, 60);
   assert.deepEqual(fake.switchCalls, []);
@@ -73,9 +81,9 @@ test('dry run: logs the death and never switches', async (t) => {
 });
 
 test('a restart while the plug is off finishes the recovery', async (t) => {
-  const { fake, store, start, run } = await setup(t, 'recovery: { failsafe: false }');
+  const { fake, store, start, run, evening } = await setup(t, 'recovery: { failsafe: false }');
   const first = start();
-  await run(first, 60);
+  await evening(first);
   fake.dead = true;
   await run(first, 4);
   assert.equal(fake.output, false);
@@ -88,9 +96,9 @@ test('a restart while the plug is off finishes the recovery', async (t) => {
 });
 
 test('failsafe: the plug comes back on even if the daemon never does', async (t) => {
-  const { fake, start, run } = await setup(t);
+  const { fake, start, run, evening } = await setup(t);
   const daemon = start();
-  await run(daemon, 60);
+  await evening(daemon);
   fake.dead = true;
   await run(daemon, 4);
   assert.equal(fake.output, false);
@@ -99,9 +107,9 @@ test('failsafe: the plug comes back on even if the daemon never does', async (t)
 });
 
 test('an unreachable plug and refused commands are retried', async (t) => {
-  const { fake, store, start, run } = await setup(t);
+  const { fake, store, start, run, evening } = await setup(t);
   const daemon = start();
-  await run(daemon, 60);
+  await evening(daemon);
   fake.broken = true;
   await run(daemon, 10);
   fake.broken = false;
@@ -111,6 +119,78 @@ test('an unreachable plug and refused commands are retried', async (t) => {
   assert.equal(fake.output, true);
   fake.refuseSwitch = false;
   await run(daemon, 10);
+  assert.equal(store.incidents()[0]!.outcome, 'recovered');
+});
+
+test('a dry run started during a live recovery never switches, and says so', async (t) => {
+  const { fake, store, events, start, run, evening } = await setup(t, 'recovery: { failsafe: false }');
+  const live = start();
+  await evening(live);
+  fake.dead = true;
+  await run(live, 4);
+  assert.equal(fake.switchCalls.length, 1);
+  await run(start(true), 60);
+  assert.equal(fake.switchCalls.length, 1);
+  assert.deepEqual(events, ['death', 'abandoned']);
+  assert.equal(store.incidents()[0]!.outcome, 'interrupted');
+});
+
+test('a plug that keeps its failsafe timer does not leave the TV off', async (t) => {
+  const { fake, events, start, run, evening } = await setup(t);
+  const daemon = start();
+  await evening(daemon);
+  fake.dead = true;
+  fake.keepsTimer = true;
+  await run(daemon, 30);
+  assert.equal(fake.output, true);
+  assert.deepEqual(events, ['death', 'recovered']);
+  assert.deepEqual(fake.switchCalls.map((c) => c.on), [false, true, true]);
+});
+
+test('an unreachable plug is reported once, and again when it is back', async (t) => {
+  const { fake, events, start, run } = await setup(t);
+  const daemon = start();
+  await run(daemon, 5);
+  fake.broken = true;
+  await run(daemon, 60);
+  assert.deepEqual(events, ['unreachable']);
+  fake.broken = false;
+  await run(daemon, 5);
+  assert.deepEqual(events, ['unreachable', 'reachable']);
+});
+
+test('a database that cannot be written: no power is cut', async (t) => {
+  const { fake, store, events, start, run, evening } = await setup(t);
+  const daemon = start();
+  await evening(daemon);
+  const save = store.save.bind(store);
+  store.save = () => {
+    throw new Error('disk full');
+  };
+  fake.dead = true;
+  await run(daemon, 30);
+  assert.deepEqual(fake.switchCalls, []);
+  assert.deepEqual(events, ['not_saving']);
+  store.save = save;
+  await run(daemon, 15);
+  assert.equal(store.incidents()[0]!.outcome, 'recovered');
+});
+
+test('a database that fails during the cut: the power still comes back', async (t) => {
+  const { fake, store, start, run, evening } = await setup(t, 'recovery: { failsafe: false }');
+  const daemon = start();
+  await evening(daemon);
+  fake.dead = true;
+  await run(daemon, 4);
+  assert.equal(fake.output, false);
+  const save = store.save.bind(store);
+  store.save = () => {
+    throw new Error('disk full');
+  };
+  await run(daemon, 10);
+  assert.equal(fake.output, true);
+  store.save = save;
+  await run(daemon, 1);
   assert.equal(store.incidents()[0]!.outcome, 'recovered');
 });
 

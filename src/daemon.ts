@@ -1,11 +1,10 @@
-import { machineConfig, type Config } from './config.ts';
+import { FAILSAFE_MARGIN_SECONDS, machineConfig, type Config } from './config.ts';
 import type { Store } from './log.ts';
-import { describe, send, type Notification } from './notify.ts';
+import { describe, send, type Notification, type NotifyEvent } from './notify.ts';
 import type { Plug } from './shelly.ts';
-import { initialState, resume, step, type Effect, type MachineState, type Sample } from './state-machine.ts';
+import { initialState, resume, step, type Effect, type Incident, type MachineState, type Sample } from './state-machine.ts';
 
-/** How long after the planned switch-on the plug should do it by itself. */
-export const FAILSAFE_MARGIN_SECONDS = 300;
+const UNREACHABLE_AFTER_MS = 10 * 60 * 1000;
 const PRUNE_EVERY_MS = 60 * 60 * 1000;
 
 export interface DaemonDeps {
@@ -28,6 +27,12 @@ export class Daemon {
   #notify: (n: Notification, text: string) => Promise<void>;
   #state: MachineState;
   #failedPolls = 0;
+  #failingSince = 0;
+  #reportedUnreachable = false;
+  /** Incidents from steps that could not be written yet. */
+  #unsaved: Incident[] = [];
+  #saving = true;
+  #startupEffects: Effect[] = [];
   #warnedAboutTimer = false;
   #prunedAt = -Infinity;
   #pending = new Set<Promise<void>>();
@@ -46,11 +51,9 @@ export class Daemon {
     if (saved) {
       const { state, effects } = resume(saved, this.#dryRun, this.#now());
       this.#state = state;
-      this.#store.save(state, incidentsIn(effects), null);
+      this.#unsaved = incidentsIn(effects);
+      this.#startupEffects = effects;
       if (state.recovery) this.#print('continuing a recovery that was under way when the last run stopped');
-      if (saved.recovery && !state.recovery) {
-        this.#print('WARNING: a recovery was under way and this is a dry run. The plug may be off; switch it on yourself.');
-      }
     } else {
       this.#state = initialState(this.#now());
     }
@@ -67,7 +70,7 @@ export class Daemon {
         (this.#dryRun ? ' (dry run: the plug will never be switched)' : ''),
     );
     if (this.#state.armedAt === null) {
-      this.#print('not armed yet: waiting to see a non-zero standby before trusting 0 W to mean dead');
+      this.#print('not armed yet: 0 W is not trusted to mean dead until the device has woken from a long non-zero standby');
     }
     while (!signal.aborted) {
       await this.tick();
@@ -90,17 +93,27 @@ export class Daemon {
 
   /** One poll. Never rejects because of the plug or the webhook. */
   async tick(): Promise<void> {
+    for (const effect of this.#startupEffects.splice(0)) await this.#perform(effect, this.#now());
     let sample: Sample;
     try {
       const status = await this.#plug.getStatus();
-      sample = { at: this.#now(), output: status.output, watts: status.watts };
+      sample = { at: this.#now(), output: status.output, watts: status.watts, timerRunning: status.timerRunning };
       this.#checkTimer(status.output && status.timerRunning);
     } catch (err) {
+      if (this.#failedPolls === 0) this.#failingSince = this.#now();
       this.#failedPolls += 1;
       if (this.#failedPolls === 1 || this.#failedPolls % 100 === 0) {
         this.#print(`poll failed (${this.#failedPolls} in a row): ${(err as Error).message}`);
       }
+      if (!this.#reportedUnreachable && this.#now() - this.#failingSince >= UNREACHABLE_AFTER_MS) {
+        this.#reportedUnreachable = true;
+        this.#tell('unreachable', this.#now());
+      }
       return;
+    }
+    if (this.#reportedUnreachable) {
+      this.#reportedUnreachable = false;
+      this.#tell('reachable', sample.at);
     }
     if (this.#failedPolls > 0) {
       this.#print(`plug is answering again after ${this.#failedPolls} failed polls`);
@@ -110,17 +123,27 @@ export class Daemon {
     const before = this.#state;
     const { state, effects } = step(before, sample, machineConfig(this.#config, this.#dryRun));
     // Saved before the plug is touched: a crash after "off" must not forget it.
-    this.#store.save(state, incidentsIn(effects), sample);
+    // If it can't be saved, no power is cut, but a cut that is under way is finished.
+    const saved = this.#save(state, incidentsIn(effects), sample);
+    if (!saved && effects.some((e) => e.type === 'switch' && !e.on)) {
+      this.#state = { ...before, lastSampleAt: sample.at };
+      return;
+    }
+    if (!saved) this.#unsaved.push(...incidentsIn(effects));
     this.#state = state;
 
     if (state.phase !== before.phase) this.#print(`${before.phase} -> ${state.phase} (${sample.watts} W)`);
-    if (state.armedAt !== before.armedAt) this.#print('armed: this device has a non-zero standby');
+    if (state.armedAt !== before.armedAt) this.#print(state.armedAt === null ? 'no longer armed' : 'armed: the device woke from a long non-zero standby');
 
     for (const effect of effects) await this.#perform(effect, sample.at);
 
-    if (sample.at - this.#prunedAt >= PRUNE_EVERY_MS) {
+    if (saved && sample.at - this.#prunedAt >= PRUNE_EVERY_MS) {
       this.#prunedAt = sample.at;
-      this.#store.pruneSamples(sample.at - this.#config.traceDays * 24 * 60 * 60 * 1000);
+      try {
+        this.#store.pruneSamples(sample.at - this.#config.traceDays * 24 * 60 * 60 * 1000);
+      } catch (err) {
+        this.#print(`could not delete old samples: ${(err as Error).message}`);
+      }
     }
   }
 
@@ -137,20 +160,40 @@ export class Daemon {
         this.#print(`could not switch plug ${effect.on ? 'on' : 'off'}, will retry: ${(err as Error).message}`);
       }
     } else if (effect.type === 'notify') {
-      const n: Notification = { event: effect.event, device: this.#config.device, at, incident: effect.incident };
-      const text = describe(n, this.#config.timing.offSeconds);
-      this.#print(text);
-      // Not awaited: a slow webhook must not delay the recovery.
-      const sending = this.#notify(n, text)
-        .catch((err: Error) => this.#print(`notification failed: ${err.message}`))
-        .finally(() => this.#pending.delete(sending));
-      this.#pending.add(sending);
+      this.#tell(effect.event, at, effect.incident);
+    }
+  }
+
+  /** Not awaited by anyone: a slow webhook must not delay a recovery. */
+  #tell(event: NotifyEvent, at: number, incident: Incident | null = null): void {
+    const n: Notification = { event, device: this.#config.device, at, incident };
+    const text = describe(n, this.#config.timing.offSeconds);
+    this.#print(text);
+    const sending = this.#notify(n, text)
+      .catch((err: Error) => this.#print(`notification failed: ${err.message}`))
+      .finally(() => this.#pending.delete(sending));
+    this.#pending.add(sending);
+  }
+
+  #save(state: MachineState, incidents: Incident[], sample: Sample): boolean {
+    try {
+      this.#store.save(state, [...this.#unsaved, ...incidents], sample);
+      this.#unsaved = [];
+      this.#saving = true;
+      return true;
+    } catch (err) {
+      if (this.#saving) {
+        this.#print(`cannot write the database: ${(err as Error).message}`);
+        this.#tell('not_saving', sample.at);
+      }
+      this.#saving = false;
+      return false;
     }
   }
 
   #checkTimer(running: boolean): void {
     if (running && !this.#warnedAboutTimer) {
-      this.#print('WARNING: the plug is on with a timer running and may switch itself off. Check its timers in the Shelly app.');
+      this.#print('WARNING: the plug is on with a timer running and may switch itself off.');
     }
     this.#warnedAboutTimer = running;
   }

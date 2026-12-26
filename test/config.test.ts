@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { parseConfig } from '../src/config.ts';
+import { machineConfig, parseConfig } from '../src/config.ts';
 
 test('defaults', () => {
   const c = parseConfig('plug: { host: 192.168.1.50 }', '/etc/r');
@@ -15,6 +15,12 @@ test('defaults', () => {
 test('JSON works too, and the environment wins for the password', () => {
   const c = parseConfig('{"plug":{"host":"p","password":"a"}}', '/', { RESURRECTOR_PLUG_PASSWORD: 'b' });
   assert.equal(c.plug.password, 'b');
+});
+
+test('the allowed gap covers two timed-out polls, but is never longer than the proof', () => {
+  const gap = (yaml: string) => machineConfig(parseConfig(`plug: { host: p }\n${yaml}`, '/'), false).maxGapMs;
+  assert.ok(gap('') >= 55_000);
+  assert.equal(gap('timing: { pollSeconds: 60 }'), 120_000);
 });
 
 test('the example config is valid', () => {
@@ -32,6 +38,7 @@ for (const [yaml, message] of [
   ['plug: { host: p }\nthresholds: { onAboveWatts: 0.2 }', /must be higher/],
   ['plug: { host: p }\nnotify: { url: nope }', /notify.url/],
   ['plug: { host: p }\nnotify: { url: "http://x", format: xml }', /notify.format/],
+  ['plug: { host: p }\nnotify: { url: "http://me:pw@x/" }', /username or password/],
   ['plug: [1]', /plug must be a mapping/],
   ['plug: {', /not valid YAML/],
 ] as const) {

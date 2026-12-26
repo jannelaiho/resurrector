@@ -5,7 +5,7 @@ standby, and power-cycles it once. It controls mains power to a real TV.
 
 ## Commands
 `npm ci` · `npm run check` (lint, types, tests, build; CI runs the same) ·
-one test: `node --test --test-name-pattern "daily limit" test/state-machine.test.ts` ·
+one test: `node --test --test-name-pattern "second death" test/state-machine.test.ts` ·
 `npm run format` · `npm run demo` (the daemon against a simulated plug)
 
 ## Map

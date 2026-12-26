@@ -20,6 +20,8 @@ export class FakePlug {
   broken = false;
   /** While true, status works but switching fails. */
   refuseSwitch = false;
+  /** Shelly doesn't document whether a new command cancels a running timer. */
+  keepsTimer = false;
   switchCalls: { at: number; on: boolean; toggle_after?: number }[] = [];
   requests = 0;
   #offAt = 0;
@@ -99,8 +101,10 @@ export class FakePlug {
           on: params.on,
           ...(params.toggle_after === undefined ? {} : { toggle_after: params.toggle_after }),
         });
-        // Assumption, not documented by Shelly: a new command replaces a running timer.
-        this.#timer = params.toggle_after ? { at: this.now + params.toggle_after * 1000, on: !params.on } : null;
+        if (params.toggle_after) this.#timer = { at: this.now + params.toggle_after * 1000, on: !params.on };
+        // The worst case: the old timer lives on and flips whatever it finds.
+        else if (this.keepsTimer && this.#timer) this.#timer.on = !params.on;
+        else this.#timer = null;
         this.set(params.on);
         return { was_on };
       }

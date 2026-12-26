@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { parse } from 'yaml';
+import { REQUEST_TIMEOUT_SECONDS } from './shelly.ts';
 import type { MachineConfig } from './state-machine.ts';
 
 export type NotifyFormat = 'json' | 'text' | 'discord';
@@ -17,11 +18,14 @@ export interface Config {
     settleSeconds: number;
     armAfterSeconds: number;
   };
-  recovery: { maxAttempts: number; maxPerDay: number; failsafe: boolean };
+  recovery: { maxAttempts: number; trustAfterHours: number; failsafe: boolean };
   notify: { url: string; format: NotifyFormat } | null;
   database: string;
   traceDays: number;
 }
+
+/** How long after the planned switch-on the plug should do it by itself. */
+export const FAILSAFE_MARGIN_SECONDS = 300;
 
 export class ConfigError extends Error {}
 
@@ -117,7 +121,7 @@ export function parseConfig(text: string, baseDir: string, env: NodeJS.ProcessEn
     },
     recovery: {
       maxAttempts: recovery.number('maxAttempts', 1, 1, true),
-      maxPerDay: recovery.number('maxPerDay', 3, 1, true),
+      trustAfterHours: recovery.number('trustAfterHours', 48, 1),
       failsafe: recovery.boolean('failsafe', true),
     },
     notify: null,
@@ -144,6 +148,9 @@ export function parseConfig(text: string, baseDir: string, env: NodeJS.ProcessEn
     const format = notify.string('format', 'json');
     if (!URL.canParse(url) || !/^https?:$/.test(new URL(url).protocol)) {
       throw new ConfigError('notify.url must be an http(s) URL');
+    }
+    if (new URL(url).username || new URL(url).password) {
+      throw new ConfigError('notify.url must not contain a username or password');
     }
     if (format !== 'json' && format !== 'text' && format !== 'discord') {
       throw new ConfigError('notify.format must be json, text or discord');
@@ -175,10 +182,13 @@ export function machineConfig(c: Config, dryRun: boolean): MachineConfig {
     verifyMs: c.timing.verifySeconds * 1000,
     settleMs: c.timing.settleSeconds * 1000,
     armAfterMs: c.timing.armAfterSeconds * 1000,
-    // Room for a couple of lost polls, including their timeouts.
-    maxGapMs: c.timing.pollSeconds * 3000 + 5000,
+    // Room for two lost polls with their timeouts, plus slack. Never longer than
+    // the proof itself.
+    maxGapMs:
+      1000 * Math.min(c.timing.pollSeconds * 3 + REQUEST_TIMEOUT_SECONDS * 2 + 5, c.timing.deadForSeconds),
+    failsafeMs: c.recovery.failsafe ? 1000 * (c.timing.offSeconds + FAILSAFE_MARGIN_SECONDS) : null,
     maxAttempts: c.recovery.maxAttempts,
-    maxPerDay: c.recovery.maxPerDay,
+    trustAfterMs: c.recovery.trustAfterHours * 60 * 60 * 1000,
     dryRun,
   };
 }

@@ -27,6 +27,11 @@ async function run(minutes: number): Promise<void> {
   }
 }
 
+// It acts only once the TV has proven that its healthy standby draws power.
+await run(60);
+fake.aliveWatts = 86;
+await run(60);
+fake.aliveWatts = 2;
 await run(60);
 console.log(`${localTime(fake.now)}  [simulation] the TV dies`);
 fake.dead = true;

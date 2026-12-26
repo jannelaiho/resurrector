@@ -17,7 +17,7 @@ timing:
 
 recovery:
   maxAttempts: 1
-  maxPerDay: 3
+  trustAfterHours: 48
 
 # notify:
 #   url: https://ntfy.sh/pick-a-long-random-topic

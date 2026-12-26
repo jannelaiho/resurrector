@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import {
@@ -164,4 +165,12 @@ test('templates: missing, empty and unfilled sections are named', () => {
   assert.equal(templateProblems('## A\n<a thing>\n\n## B\nno\n', form).length, 1);
   const pr = readFileSync(new URL('../.github/pull_request_template.md', import.meta.url), 'utf8');
   assert.ok(templateProblems(pr, pr).length >= 5);
+});
+
+test('the demo shows a revival, and a dry run that switches nothing', () => {
+  const demo = new URL('../scripts/demo.ts', import.meta.url).pathname;
+  const run = (...args: string[]) =>
+    execFileSync(process.execPath, [demo, ...args], { encoding: 'utf8' });
+  assert.match(run(), /Switch commands sent: 2\. TV alive: true/);
+  assert.match(run('--dry-run'), /Switch commands sent: 0\. TV alive: false/);
 });

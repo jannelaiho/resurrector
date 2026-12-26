@@ -1,7 +1,9 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { Config } from './config.ts';
 import { duration, standbyBeforeDeath } from './report.ts';
-import type { Incident, NotifyEvent } from './state-machine.ts';
+import type { Incident, NotifyEvent as DetectorEvent } from './state-machine.ts';
+
+export type NotifyEvent = DetectorEvent | 'unreachable' | 'reachable' | 'not_saving';
 
 export interface Notification {
   event: NotifyEvent;
@@ -10,6 +12,8 @@ export interface Notification {
   incident: Incident | null;
 }
 
+const UNTIL_PROVEN = 'Nothing will be switched until it has woken from a long standby above 0 W.';
+
 export function describe(n: Notification, offSeconds: number): string {
   const { device, incident } = n;
   switch (n.event) {
@@ -17,7 +21,12 @@ export function describe(n: Notification, offSeconds: number): string {
       const standby = incident && standbyBeforeDeath(incident);
       const died = `${device} died${standby ? ` after ${duration(standby)} in standby` : ''}.`;
       if (incident?.outcome === 'dry_run') return `${died} Dry run, so the plug was left alone.`;
-      if (incident?.outcome === 'rate_limited') return `${died} It has died too often today, so I am leaving it alone.`;
+      if (incident?.outcome === 'too_soon') {
+        return (
+          `${device} is at 0 W again too soon after the last power cut. If it is healthy, that is its normal standby. ` +
+          `If it is dead, it needs a person. ${UNTIL_PROVEN}`
+        );
+      }
       return `${died} Cutting power for ${duration(offSeconds * 1000)}.`;
     }
     case 'recovered':
@@ -30,9 +39,17 @@ export function describe(n: Notification, offSeconds: number): string {
       return `The plug for ${device} was switched off during recovery. Leaving it off.`;
     case 'not_armed':
       return (
-        `${device} draws 0 W, but it has never been seen in a non-zero standby, ` +
-        `so this may be normal. Nothing will be switched until it has been.`
+        `${device} draws 0 W. That may be its normal standby, because it has not proven otherwise yet. ` +
+        UNTIL_PROVEN
       );
+    case 'abandoned':
+      return `A recovery of ${device} was under way, but this is a dry run. The plug may be off; switch it on yourself.`;
+    case 'unreachable':
+      return `The plug for ${device} is not answering, so nobody is watching it.`;
+    case 'reachable':
+      return `The plug for ${device} is answering again.`;
+    case 'not_saving':
+      return `Cannot write the database, so no power will be cut for ${device} until that is fixed.`;
   }
 }
 

@@ -11,7 +11,7 @@ not measured. File names say so too.
 | --- | --- |
 | `synthetic-standby-death.csv` | Evening of TV, two hours of standby, then 0 W |
 | `synthetic-normal-evening.csv` | Healthy use: input switching, panel maintenance after switch-off, an update, short 0 W dips |
-| `synthetic-zero-standby.csv` | A healthy device whose standby really is 0 W |
+| `synthetic-zero-standby.csv` | A healthy device whose standby really is 0 W, after 35 minutes of panel maintenance |
 
 When a real LG CX death has been recorded, add it as `real-lg-cx-death.csv` and
 give it a test next to the synthetic one.
