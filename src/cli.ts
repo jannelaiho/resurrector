@@ -5,6 +5,7 @@ import { parseArgs } from 'node:util';
 import { ConfigError, loadConfig, type Config } from './config.ts';
 import { Daemon } from './daemon.ts';
 import { Store } from './log.ts';
+import { describe, failureReason, send, type Notification } from './notify.ts';
 import { formatLog, formatTrace, localTime } from './report.ts';
 import { ShellyPlug } from './shelly.ts';
 
@@ -14,6 +15,7 @@ const USAGE = `Usage: resurrector <command> [options]
     --dry-run      detect and log, never switch the plug
   check            read the plug for a while and report what it sees
     --seconds N    how long (default 30)
+  test-notify      send one test message to the webhook
   log              list recorded deaths
     --limit N      how many (default 20)
     --json         everything, as JSON
@@ -103,6 +105,17 @@ async function check(config: Config, seconds: number): Promise<void> {
   }
 }
 
+async function testNotify(config: Config): Promise<void> {
+  if (!config.notify) throw new ConfigError('there is no "notify" section, so nothing can be sent');
+  const n: Notification = { event: 'test', device: config.device, at: Date.now(), incident: null };
+  try {
+    await send(config.notify, n, describe(n, config.timing.offSeconds), []);
+  } catch (err) {
+    throw new Error(`the webhook did not accept the test message: ${failureReason(err)}`);
+  }
+  console.log('The webhook accepted the test message. Check that it arrived.');
+}
+
 function openExisting(config: Config): Store {
   if (!existsSync(config.database))
     throw new Error(`no log yet at ${config.database}; start "resurrector run" first`);
@@ -138,6 +151,7 @@ async function main(argv: string[]): Promise<void> {
   const allowed: Record<string, string[]> = {
     run: ['dry-run'],
     check: ['seconds'],
+    'test-notify': [],
     log: ['limit', 'json'],
     trace: [],
   };
@@ -154,6 +168,7 @@ async function main(argv: string[]): Promise<void> {
 
   if (command === 'run') return run(config, values['dry-run'] ?? false);
   if (command === 'check') return check(config, seconds);
+  if (command === 'test-notify') return testNotify(config);
 
   const id = command === 'trace' ? positiveInt(arg ?? '', 0, 'incident ID') : 0;
   const store = openExisting(config);
