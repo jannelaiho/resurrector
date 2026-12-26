@@ -468,6 +468,17 @@ test('a plug that ignores commands and keeps dropping out is given up on', () =>
   assert.deepEqual(rig.events, ['death', 'cut_failed']);
 });
 
+test('a plug that comes back after refusing for long is asked again before giving up', () => {
+  const rig = died().feed(9.5, 0);
+  const before = rig.switches.length;
+  rig.at += 60 * MIN;
+  rig.feed(2.25, 0);
+  assert.ok(rig.switches.length > before);
+  assert.equal(rig.state.phase, 'RECOVERING');
+  rig.feed(5.25, 0, false);
+  assert.equal(rig.switches.at(-1), true);
+});
+
 test('slow polling still gets three tries', () => {
   const rig = armed({ maxGapMs: 30 * MIN });
   for (let i = 0; i < 20; i++) {

@@ -138,6 +138,7 @@ export function parseConfig(text: string, baseDir: string, env: NodeJS.ProcessEn
   if (config.thresholds.onAboveWatts <= config.thresholds.deadBelowWatts) {
     throw new ConfigError('thresholds.onAboveWatts must be higher than thresholds.deadBelowWatts');
   }
+  if (config.timing.pollSeconds > 60) throw new ConfigError('timing.pollSeconds must be at most 60');
   if (config.timing.pollSeconds * 2 > config.timing.deadForSeconds) {
     throw new ConfigError('timing.deadForSeconds must be at least twice timing.pollSeconds');
   }

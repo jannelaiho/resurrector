@@ -225,7 +225,7 @@ export function step(prev: MachineState, sample: Sample, cfg: MachineConfig): St
 
   forgetFailsafe(s, sample);
 
-  if (s.recovery?.step === 'cut') s.recovery.ignoredMs = (s.recovery.ignoredMs ?? 0) + watched;
+  if (s.recovery?.step === 'cut' && !s.recovery.needsProof) s.recovery.ignoredMs = (s.recovery.ignoredMs ?? 0) + watched;
 
   if (failsafeMisfired(s, sample)) effects.push({ type: 'switch', on: true });
   else if (s.recovery) stepRecovery(s, s.recovery, sample, cfg, effects);
@@ -446,7 +446,7 @@ function stepRecovery(
         s.incident = null;
         enter(s, 'UNKNOWN', at);
         stepAlive(s, sample, cfg, effects);
-      } else if ((r.cuts ?? 0) >= MIN_CUTS && (r.ignoredMs ?? 0) >= GIVE_UP_CUT_MS) {
+      } else if (!r.needsProof && (r.cuts ?? 0) >= MIN_CUTS && (r.ignoredMs ?? 0) >= GIVE_UP_CUT_MS) {
         // Either the plug refuses, or something else keeps switching it back on.
         finish(s, 'failed', 'cut_failed', effects);
         enter(s, 'DEAD_CONFIRMED', at);

@@ -90,7 +90,7 @@ typo can't silently fall back to a default.
 | `plug.password` | | Or set `RESURRECTOR_PLUG_PASSWORD` |
 | `thresholds.deadBelowWatts` | `0.5` | Below this counts as dead |
 | `thresholds.onAboveWatts` | `15` | From this up counts as on |
-| `timing.pollSeconds` | `15` | |
+| `timing.pollSeconds` | `15` | At most 60 |
 | `timing.deadForSeconds` | `120` | How long 0 W must last |
 | `timing.offSeconds` | `300` | How long the power is cut |
 | `timing.verifySeconds` | `180` | How long the device gets to come back |
