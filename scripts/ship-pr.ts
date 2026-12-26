@@ -13,8 +13,8 @@ import {
 } from './github.ts';
 import { checkProblems, closedIssue, gate } from './rules.ts';
 
-// Agents' shells often stop a command after ten minutes, so give up before that.
-const PATIENCE_SECONDS = 8 * 60;
+// For each of the two waits. Agents' shells often stop a command after ten minutes.
+const PATIENCE_SECONDS = 4 * 60;
 
 // Usage: npm run ship-pr -- N [--dry-run]
 main(() => {
@@ -83,17 +83,18 @@ function merge(pr: ReturnType<typeof pullFacts>): void {
   });
   console.log(`MERGED #${pr.number} as ${merged.sha}. Waiting for the checks on main.`);
 
-  const names = pr.checks.map((c) => c.name);
+  const names = new Set(pr.checks.map((c) => c.name));
   const deadline = Date.now() + PATIENCE_SECONDS * 1000;
   while (Date.now() < deadline) {
-    const checks = checksOf(merged.sha).filter((c) => names.includes(c.name));
+    const checks = checksOf(merged.sha).filter((c) => names.has(c.name));
     const { failed } = checkProblems(checks);
     if (failed.length > 0) {
       throw new Refusal(
         `MAIN IS BROKEN, and you merged last, so mend it.\n- ${failed.join('\n- ')}`,
       );
     }
-    if (checks.filter((c) => c.conclusion === 'success').length >= names.length) {
+    const passed = new Set(checks.filter((c) => c.conclusion === 'success').map((c) => c.name));
+    if (passed.size === names.size) {
       console.log('MAIN IS GREEN. Next: file leftovers, report, close the thread.');
       return;
     }

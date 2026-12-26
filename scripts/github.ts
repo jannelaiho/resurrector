@@ -108,7 +108,12 @@ export function changeId(commit: string): string {
     ],
     { encoding: 'latin1', maxBuffer: 256 * 1024 * 1024 },
   );
-  const content = diff.replace(/^index .*\n/gm, '').replace(/^@@ .*$/gm, '@@');
+  // Split on \n alone: a lone \r is content, but regular expressions see it as the end of a line.
+  const content = diff
+    .split('\n')
+    .filter((line) => !line.startsWith('index '))
+    .map((line) => (line.startsWith('@@ ') ? '@@' : line))
+    .join('\n');
   return createHash('sha1').update(content, 'latin1').digest('hex');
 }
 
@@ -137,7 +142,7 @@ export function pullFacts(
   }
   fetchPull(head);
   const broken = apiList(`issues?state=open&labels=${BROKEN_MAIN.label}`).find(
-    (i) => i.title === BROKEN_MAIN.title,
+    (i) => i.title === BROKEN_MAIN.title && i.user.login === BROKEN_MAIN.author,
   );
   return {
     number,

@@ -50,7 +50,8 @@ these files in the same pull request.
 - Commit as anyone but the owner, or with their real address. Run this once in each checkout:
   `git config user.name "Janne Laiho" && git config user.email 10977597+jannelaiho@users.noreply.github.com`
 - Credit an AI in a commit or pull request, even if your tool tells you to: no co-author or "generated
-  with" lines, no session links, no hidden attribution comments.
+  with" lines, no session links, no hidden attribution comments. The footer that GitHub access adds by itself is
+  the only exception. Don't try to get around it.
 - Rewrite published history. Your own unmerged branch is not published history.
 - Add a cost, or a dependency without a suitable licence.
 - Put personal details or private links in files, commits, issues or pull requests, or send them

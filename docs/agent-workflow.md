@@ -15,8 +15,9 @@ One issue, one agent thread, one branch, one pull request.
 5. **Independent review**, once CI is green. A fresh agent that had no part in the change runs
    `npm run review-pr -- N`, follows the printed brief, and posts its own verdict. After fixes, the
    reviewer reads what changed and posts a new one. The author never writes the verdict. A verdict
-   names the id of the change, so taking in a newer `main` without conflicts keeps it valid. After
-   solving a conflict by hand, compare the result with both sides.
+   names the id of the change, so taking in a newer `main` normally keeps it valid. It needs a new look
+   when `main` changed lines next to yours. The id ignores line numbers, so don't move reviewed lines
+   to a place that looks the same. After solving a conflict by hand, compare the result with both sides.
 6. **Merge.** From an up-to-date `main` (`git switch --detach origin/main`), run
    `npm run ship-pr -- N`. Never use the merge button. It takes in the newest `main`,
    waits for the checks, merges, and waits for the checks on `main`, or it says what to do next. If it

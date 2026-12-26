@@ -22,11 +22,12 @@ jobs:
           RUN: ${{ github.event.workflow_run.html_url }}
           TITLE: 'Urgent: CI failed on main'
         run: |
-          if [ "$(gh api "repos/$REPO/commits/main" --jq .sha)" != "$COMMIT" ]; then
+          newest=$(gh api "repos/$REPO/commits/main" --jq .sha)
+          if [ "$newest" != "$COMMIT" ]; then
             echo "A newer commit is on main. Its own run decides."; exit 0
           fi
           open=$(gh api "repos/$REPO/issues?state=open&labels=P1&per_page=100" \
-            --jq '[.[] | select(.title == env.TITLE).number][0] // ""')
+            --jq '[.[] | select(.title == env.TITLE and .user.login == "github-actions[bot]").number][0] // ""')
           case $RESULT in
             success)
               [ -z "$open" ] || gh api -X PATCH "repos/$REPO/issues/$open" -f state=closed --jq .state ;;
