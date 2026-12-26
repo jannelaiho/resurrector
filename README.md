@@ -77,12 +77,14 @@ file starts in dry-run mode).
     for example from your phone. This suits a TV that would only die again before you
     want it. Leave it off for five minutes first. If you are too quick and the TV
     stays dead, you get a message.
-  - `recovery.powerBack: auto`, the default, brings the device back at once. There are at
-    least two hours between cuts, and a device that dies sooner waits for its turn.
+  - `recovery.powerBack: auto`, the default, brings the device back at once. A device
+    that dies again within two hours of its last cut waits for its turn.
 - **It doesn't insist.** If a power cut doesn't bring the device back, you get a
   message and the plug is left on.
 - **It leaves your plug alone.** If you switch the plug off, it stays off. The one
   exception is while a recovery is unfinished, when it can't tell your "off" from its own.
+  If you switch the plug on within seconds of a cut, before the tool has seen it off, it
+  may switch it off once more.
 - **It survives a restart.** A recovery interrupted by a crash or reboot is
   finished on the next start.
 - **It speaks up.** With a webhook set, you hear about deaths and recoveries, a
@@ -114,7 +116,7 @@ typo can't silently fall back to a default.
 | `timing.armAfterSeconds` | `1800` | How long the proving standby must last |
 | `recovery.maxAttempts` | `1` | Power-cycles per death. Up to four times as many if the plug loses contact during each |
 | `recovery.powerBack` | `auto` | `manual` leaves the plug off after a death until you switch it on. Needs `standbyNeverZero` |
-| `recovery.hoursBetweenCuts` | `2` | Shortest time between automatic cuts with `standbyNeverZero` |
+| `recovery.hoursBetweenCuts` | `2` | With `standbyNeverZero` and `auto`: a new death waits until this long after the last cut |
 | `recovery.trustAfterHours` | `48` | Hours of drawing power needed before another cut without `standbyNeverZero` |
 | `recovery.failsafe` | `true` | See above. Never used with `powerBack: manual` |
 | `notify.url`, `notify.format` | | Webhook, see below |
@@ -131,7 +133,7 @@ webhook, or `json` (the default) for Home Assistant and everything else.
   to run its pixel compensation. This tool only cuts power to a TV that is already
   drawing nothing.
 - Pulling the TV's cord out of the plug looks the same as death. The plug will be
-  cycled once, which is harmless.
+  cycled once, which is harmless, or stay off with `powerBack: manual`.
 - Shelly's documentation does not say what happens to the failsafe timer when the
   daemon switches the plug on first. If it isn't cancelled, the plug turns off once
   more, about five minutes after the recovery, and the daemon turns it back on.

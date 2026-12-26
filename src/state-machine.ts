@@ -197,6 +197,8 @@ export function resume(saved: Partial<MachineState>, dryRun: boolean, at: number
     s.probation = 0;
     if (s.recovery?.step === 'cut') s.recovery = { ...s.recovery, step: 'wait', offSince: at };
   }
+  // An older version did not note when it last cut the power. It may have been just now.
+  if (saved.lastCutAt === undefined && s.probation !== null) s.lastCutAt = at;
   const effects: Effect[] = [];
   const abandonRecovery = dryRun && s.recovery !== null;
   const retryDryRun = !dryRun && s.incident?.outcome === 'dry_run';
@@ -253,6 +255,7 @@ export function step(prev: MachineState, sample: Sample, cfg: MachineConfig): St
   if (s.armedAt !== null && s.armedWatts < cfg.deadBelowWatts) disarm(s);
 
   forgetFailsafe(s, sample);
+  if (cfg.manualPowerBack) s.failsafeAt = null;
 
   if (s.recovery?.step === 'cut' && !s.recovery.needsProof)
     s.recovery.ignoredMs = (s.recovery.ignoredMs ?? 0) + watched;
@@ -401,6 +404,8 @@ function stepZero(s: MachineState, { at }: Sample, cfg: MachineConfig, effects: 
       clearZero(s);
       s.incident.outcome = 'recovering';
       startAttempt(s, at, cfg, effects);
+      // The last message promised something else.
+      if (cfg.manualPowerBack || outcome === 'too_soon') emitNotify(s, 'death', effects);
     }
     return;
   }

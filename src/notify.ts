@@ -45,13 +45,14 @@ export function describe(n: Notification, offSeconds: number): string {
       return `${device} is still dead after ${incident?.attempts ?? 0} power-cycle(s). It needs a person.`;
     case 'switched_on_early':
       return (
-        `${device} is still dead, because its plug was switched on too soon. ` +
+        `${device} is still dead. Its plug was seen off for less than ${duration(offSeconds * 1000)}, ` +
+        `so it may have been switched on too soon. ` +
         `Switch the plug off, wait ${duration(offSeconds * 1000)}, and switch it on again.`
       );
     case 'cut_failed':
       return `Could not confirm that the power to ${device} was cut: the plug refuses, is switched back on, or keeps losing contact. ${device} is still dead and needs a person.`;
     case 'self_recovered':
-      return `${device} came back by itself before the power was cut.`;
+      return `${device} is alive again. It came back before the plug was seen off.`;
     case 'interrupted':
       return `The plug for ${device} was switched off during recovery. Leaving it off.`;
     case 'not_armed':

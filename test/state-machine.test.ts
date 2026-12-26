@@ -671,6 +671,7 @@ test('turning standbyNeverZero on revives a TV that was left dead', () => {
   rig.cfg = { ...base, standbyNeverZero: true };
   rig.feed(3, 0);
   assert.equal(rig.state.phase, 'RECOVERING');
+  assert.deepEqual(rig.events, ['death', 'recovered', 'death', 'death'], 'and says so');
 });
 
 const manual = { standbyNeverZero: true, manualPowerBack: true, failsafeMs: null };
@@ -733,4 +734,40 @@ test('manual: a gap or restart while the plug is off does not switch it on', () 
 
 test('manual: "off" is still repeated until the plug obeys', () => {
   assert.deepEqual(new Rig(manual).feed(2.5, 0).switches, [false, false]);
+});
+
+test('turning standbyNeverZero on in a dry run switches nothing', () => {
+  const rig = died()
+    .feed(5.25, 0, false)
+    .feed(24 * 60, 2)
+    .feed(10, 0);
+  rig.cfg = { ...base, standbyNeverZero: true, dryRun: true };
+  rig.feed(300, 0);
+  assert.deepEqual(rig.switches, [false, true]);
+});
+
+test('manual: a death that was waiting is switched off with a message', () => {
+  const rig = new Rig({ standbyNeverZero: true })
+    .feed(2.25, 0)
+    .feed(5.25, 0, false)
+    .feed(10, 2)
+    .feed(10, 0);
+  rig.cfg = { ...base, ...manual };
+  rig.feed(2.25, 0);
+  assert.equal(rig.lastIncident!.outcome, 'left_off');
+  assert.deepEqual(rig.events, ['death', 'recovered', 'death', 'death']);
+});
+
+test('manual: a failsafe left over from auto is never acted on by the daemon', () => {
+  const rig = recoveredWithTimer(true);
+  rig.cfg = { ...base, ...manual };
+  rig.feed(60, 0, false);
+  assert.deepEqual(rig.switches, [false, true]);
+});
+
+test('state saved by an older version: a cut may have been just now', () => {
+  const { lastCutAt, ...old } = died().state;
+  assert.equal(resume(old, false, 1000).state.lastCutAt, 1000);
+  const { lastCutAt: _, ...neverCut } = armed().state;
+  assert.equal(resume(neverCut, false, 1000).state.lastCutAt, null);
 });
