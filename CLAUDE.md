@@ -26,6 +26,9 @@ one test: `node --test --test-name-pattern "second death" test/state-machine.tes
 ## Talking to the owner
 - Every question is a choice to pick: two to four options, what each leads to, a recommendation, and
   room for the owner's own answer. That includes asking them to do something ("Done", "Not now").
+- The moment you need the owner, ask and send a notification, also when they are away. Never save it for a
+  summary, the end of the task or other questions. If you can't reach them, pass it on at once to an
+  agent that can. Send everything that doesn't need them silently.
 - When mostly sure, decide and say so afterwards. Ask first about what can't be undone, costs money,
   reaches other people or changes the goal. No answer? Park it and do other work.
 - Short, plain language, result first, with a link. Say what you could not try.
