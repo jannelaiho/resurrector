@@ -20,13 +20,15 @@ async function setup(t: TestContext, yaml = '') {
   const store = new Store(':memory:', 'TV');
   const events: string[] = [];
   const texts: string[] = [];
+  const clock = { setForwardBy: 0 };
   const start = (dryRun = false) =>
     new Daemon({
       plug: new ShellyPlug(config.plug),
       store,
       config,
       dryRun,
-      now: () => fake.now,
+      now: () => fake.now + clock.setForwardBy,
+      uptime: () => fake.now,
       print: () => {},
       notify: async (n, text) => {
         events.push(n.event);
@@ -47,7 +49,7 @@ async function setup(t: TestContext, yaml = '') {
     fake.aliveWatts = 2;
     await run(daemon, 60);
   };
-  return { fake, store, events, texts, start, run, evening, config };
+  return { fake, store, clock, events, texts, start, run, evening, config };
 }
 
 test('end to end: TV dies in standby and is brought back', async (t) => {
@@ -178,13 +180,13 @@ test('an unreachable plug is reported after 30 minutes, with how long it was awa
   assert.deepEqual(events, []);
   await run(daemon, 1);
   assert.deepEqual(events, ['unreachable']);
-  assert.match(texts[0]!, /has not answered for 30m/);
+  assert.match(texts[0]!, /no reading for 30m/);
   await run(daemon, 59);
   fake.broken = false;
   await run(daemon, 30);
   assert.deepEqual(events, ['unreachable', 'reachable']);
   assert.match(texts[1]!, /answering again after 1h 30m/);
-  assert.deepEqual(fake.switchCalls, []);
+  assert.equal(fake.switchAttempts, 0);
 });
 
 test('short gaps send nothing, and are not added together', async (t) => {
@@ -198,7 +200,7 @@ test('short gaps send nothing, and are not added together', async (t) => {
     await run(daemon, 1);
   }
   assert.deepEqual(events, []);
-  assert.deepEqual(fake.switchCalls, []);
+  assert.equal(fake.switchAttempts, 0);
 });
 
 test('a TV that dies while the plug is away is cut only after new proof', async (t) => {
@@ -211,9 +213,29 @@ test('a TV that dies while the plug is away is cut only after new proof', async 
   fake.broken = false;
   await run(daemon, 1);
   assert.deepEqual(events, ['unreachable', 'reachable']);
-  assert.deepEqual(fake.switchCalls, []);
+  assert.equal(fake.switchAttempts, 0);
   await run(daemon, 15);
   assert.deepEqual(events, ['unreachable', 'reachable', 'death', 'recovered']);
+});
+
+test('setting the clock does not change how long the plug was away', async (t) => {
+  const { fake, clock, events, texts, start, run } = await setup(t);
+  const daemon = start();
+  await run(daemon, 5);
+  fake.broken = true;
+  await run(daemon, 1);
+  clock.setForwardBy = 180 * MIN;
+  await run(daemon, 1);
+  fake.broken = false;
+  await run(daemon, 1);
+  assert.deepEqual(events, []);
+  fake.broken = true;
+  await run(daemon, 40);
+  clock.setForwardBy = 0;
+  fake.broken = false;
+  await run(daemon, 1);
+  assert.deepEqual(events, ['unreachable', 'reachable']);
+  assert.match(texts[1]!, /again after 40m/);
 });
 
 test('a database that cannot be written: no power is cut', async (t) => {

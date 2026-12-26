@@ -22,6 +22,8 @@ export interface DaemonDeps {
   config: Config;
   dryRun: boolean;
   now?: () => number;
+  /** Milliseconds that only move forward, unlike `now`, which jumps when the clock is set. */
+  uptime?: () => number;
   print?: (line: string) => void;
   notify?: (n: Notification, text: string) => Promise<void>;
 }
@@ -32,6 +34,7 @@ export class Daemon {
   #config: Config;
   #dryRun: boolean;
   #now: () => number;
+  #uptime: () => number;
   #print: (line: string) => void;
   #notify: (n: Notification, text: string) => Promise<void>;
   #state: MachineState;
@@ -52,6 +55,7 @@ export class Daemon {
     this.#config = deps.config;
     this.#dryRun = deps.dryRun;
     this.#now = deps.now ?? Date.now;
+    this.#uptime = deps.uptime ?? (() => performance.now());
     this.#print = deps.print ?? console.log;
     const target = deps.config.notify;
     this.#notify = deps.notify ?? (async (n, text) => (target ? send(target, n, text) : undefined));
@@ -117,20 +121,21 @@ export class Daemon {
       };
       this.#checkTimer(status.output && status.timerRunning);
     } catch (err) {
-      if (this.#failedPolls === 0) this.#failingSince = this.#now();
+      if (this.#failedPolls === 0) this.#failingSince = this.#uptime();
       this.#failedPolls += 1;
       if (this.#failedPolls === 1 || this.#failedPolls % 100 === 0) {
         this.#print(`poll failed (${this.#failedPolls} in a row): ${(err as Error).message}`);
       }
-      if (!this.#reportedUnreachable && this.#now() - this.#failingSince >= UNREACHABLE_AFTER_MS) {
+      const awayMs = this.#uptime() - this.#failingSince;
+      if (!this.#reportedUnreachable && awayMs >= UNREACHABLE_AFTER_MS) {
         this.#reportedUnreachable = true;
-        this.#tell('unreachable', this.#now(), null, this.#now() - this.#failingSince);
+        this.#tell('unreachable', this.#now(), null, awayMs);
       }
       return;
     }
     if (this.#reportedUnreachable) {
       this.#reportedUnreachable = false;
-      this.#tell('reachable', sample.at, null, sample.at - this.#failingSince);
+      this.#tell('reachable', sample.at, null, this.#uptime() - this.#failingSince);
     }
     if (this.#failedPolls > 0) {
       this.#print(`plug is answering again after ${this.#failedPolls} failed polls`);

@@ -10,7 +10,7 @@ export interface Notification {
   device: string;
   at: number;
   incident: Incident | null;
-  /** How long the plug has not answered. Only for `unreachable` and `reachable`. */
+  /** How long the plug could not be read. Only for `unreachable` and `reachable`. */
   awayMs?: number | undefined;
 }
 
@@ -47,7 +47,7 @@ export function describe(n: Notification, offSeconds: number): string {
     case 'abandoned':
       return `A recovery of ${device} was under way, but this is a dry run. The plug may be off; switch it on yourself.`;
     case 'unreachable':
-      return `The plug for ${device} has not answered for ${duration(n.awayMs ?? 0)}, so nobody is watching it.`;
+      return `The plug for ${device} has given no reading for ${duration(n.awayMs ?? 0)}, so nobody is watching it.`;
     case 'reachable':
       return `The plug for ${device} is answering again after ${duration(n.awayMs ?? 0)}.`;
     case 'not_saving':
