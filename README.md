@@ -71,8 +71,8 @@ file starts in dry-run mode).
 - **It survives a restart.** A recovery interrupted by a crash or reboot is
   finished on the next start.
 - **It speaks up.** With a webhook set, you hear about deaths and recoveries, a
-  plug that has not answered for ten minutes, and a database that stops being
-  writable. If the database can't be opened at all, `run` exits with an error.
+  plug that can't be read for 30 minutes and when it is back, and a database
+  that stops being writable. If the database can't be opened at all, `run` exits with an error.
 - **It has a failsafe.** The daemon times the cut itself, but it also asks the plug
   to switch back on five minutes later than planned, in case the daemon never
   returns. Turn this off with `recovery.failsafe: false`.

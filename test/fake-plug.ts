@@ -23,6 +23,8 @@ export class FakePlug {
   /** Shelly doesn't document whether a new command cancels a running timer. */
   keepsTimer = false;
   switchCalls: { at: number; on: boolean; toggle_after?: number }[] = [];
+  /** Every switch command that arrived, also those that `broken` or `refuseSwitch` turned down. */
+  switchAttempts = 0;
   requests = 0;
   #offAt = 0;
   #timer: { at: number; on: boolean } | null = null;
@@ -50,6 +52,7 @@ export class FakePlug {
       req.on('data', (d) => (body += d));
       req.on('end', () => {
         this.requests += 1;
+        if (body.includes('"Switch.Set"')) this.switchAttempts += 1;
         const reply = (status: number, value: unknown, headers = {}) => {
           res.writeHead(status, { 'content-type': 'application/json', ...headers });
           res.end(JSON.stringify(value));
