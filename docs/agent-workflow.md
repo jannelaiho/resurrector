@@ -13,7 +13,8 @@ One issue, one agent thread, one branch, one pull request.
 5. **Independent review**, once CI is green. A fresh agent that had no part in the change runs
    `npm run review-pr -- N`, follows the printed brief, and posts its own verdict. After fixes, the
    reviewer reads what changed and posts a new one. The author never writes the verdict.
-6. **Merge.** `npm run ship-pr -- N`, never the merge button. It merges, or says what to do next.
+6. **Merge.** From an up-to-date `main` (`git switch --detach origin/main`), run
+   `npm run ship-pr -- N`. Never use the merge button. It merges, or says what to do next.
    Add `--dry-run` to only ask.
 7. **Leftovers** become issues. Report the result and close the thread.
 

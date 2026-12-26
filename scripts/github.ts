@@ -69,25 +69,32 @@ export const template = (path: string): string =>
 export const changedFiles = (number: number): string[] =>
   apiList(`pulls/${number}/files`).map((f) => f.filename);
 
-export const reviews = (number: number): Review[] =>
-  apiList(`pulls/${number}/reviews`).map((r) => ({
+export function reviews(number: number): Review[] {
+  const comments = apiList(`pulls/${number}/comments`);
+  return apiList(`pulls/${number}/reviews`).map((r) => ({
     body: r.body ?? '',
+    comments: comments.filter((c) => c.pull_request_review_id === r.id).map((c) => c.body),
     commit: r.commit_id ?? '',
     state: r.state,
     trusted: ['OWNER', 'MEMBER', 'COLLABORATOR'].includes(r.author_association),
   }));
+}
 
 export function pullFacts(number: number): PullFacts & { title: string; draft: boolean } {
-  const pr = api('GET', `pulls/${number}`);
+  let pr = api('GET', `pulls/${number}`);
+  // GitHub works out `mergeable` in the background, and until then it is null.
+  for (let i = 0; pr.state === 'open' && pr.mergeable === null && i < 10; i++) {
+    execFileSync('sleep', ['2']);
+    pr = api('GET', `pulls/${number}`);
+  }
+  // The trial merge has the same author as the real one would.
+  const trial: string | null = pr.mergeable ? pr.merge_commit_sha : null;
   const head: string = pr.head.sha;
   const commits = apiList(`pulls/${number}/commits`);
   // GitHub cuts this list off at 250 without an error.
   if (commits.length !== pr.commits) {
     throw new Refusal('This pull request is too large to check. Split it.');
   }
-  // GitHub writes a trial merge with the same author as the real one. It is absent on a conflict.
-  const trial = pr.state === 'open' && pr.mergeable ? pr.merge_commit_sha : null;
-  const mergeEmails = trial ? [api('GET', `git/commits/${trial}`).author.email] : [];
   return {
     number,
     title: pr.title,
@@ -97,10 +104,8 @@ export function pullFacts(number: number): PullFacts & { title: string; draft: b
     head,
     body: pr.body ?? '',
     outside: pr.head.repo?.full_name !== pr.base.repo.full_name,
-    authorEmails: [
-      ...commits.flatMap((c) => [c.commit.author.email, c.commit.committer.email]),
-      ...mergeEmails,
-    ],
+    authorEmails: commits.flatMap((c) => [c.commit.author.email, c.commit.committer.email]),
+    mergeEmail: trial ? api('GET', `git/commits/${trial}`).author.email : null,
     behindBy: api('GET', `compare/${pr.base.ref}...${head}`).behind_by,
     reviews: reviews(number),
     checks: apiList(`commits/${head}/check-runs`, 'check_runs').map((c) => ({

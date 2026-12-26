@@ -65,6 +65,8 @@ export function parseVerdict(body: string): Verdict | null {
 
 export interface Review {
   body: string;
+  /** The texts of its line comments. */
+  comments: string[];
   commit: string;
   state: string;
   /** Whether the poster may write to the repository. */
@@ -86,6 +88,7 @@ export function latestVerdict(reviews: Review[]): (Verdict & { fullCommit: strin
       return { ...verdict, fullCommit: review.commit };
     }
     if (/independent review|verdict/i.test(review.body)) return null;
+    if ([review.body, ...review.comments].some((t) => /^\W*blocking\b/im.test(t))) return null;
   }
   return null;
 }
@@ -110,8 +113,9 @@ export interface PullFacts {
   body: string;
   /** From a fork, so written by someone who can't push here. */
   outside: boolean;
-  /** Includes the address GitHub would put on the merge commit. */
   authorEmails: string[];
+  /** The address GitHub would put on the merge commit, or null if it can't tell. */
+  mergeEmail: string | null;
   behindBy: number;
   reviews: Review[];
   checks: { name: string; app: string; status: string; conclusion: string | null }[];
@@ -131,12 +135,17 @@ export function gate(pr: PullFacts): string[] {
     no.push('It names no issue. Add a line "Closes #N" to the description.');
   }
 
+  if (pr.mergeEmail === null) {
+    no.push('GitHub has no trial merge. Resolve any conflict with the base, or try in a minute.');
+  } else if (badAuthors([pr.mergeEmail]).length > 0) {
+    no.push(
+      'Merging would publish a personal address. The owner has to turn on "Keep my email addresses ' +
+        'private" on GitHub. Then push a commit, so that GitHub makes a new trial merge.',
+    );
+  }
   const bad = badAuthors(pr.authorEmails);
   if (bad.length > 0) {
-    no.push(
-      `${bad.length} commit address(es) are personal. Use a noreply address and recommit. If the ` +
-        'commits are fine, the owner has to turn on "Keep my email addresses private" on GitHub.',
-    );
+    no.push(`${bad.length} commit address(es) are personal. Use a noreply address and recommit.`);
   }
   if (pr.behindBy > 0) {
     no.push('The branch is behind main. Merge origin/main into it, push, and review what changed.');

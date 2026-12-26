@@ -11,7 +11,7 @@
   "linter": {
     "rules": {
       "preset": "recommended",
-      "complexity": { "noUselessEscapeInRegex": "warn" },
+      "complexity": { "noUselessEscapeInRegex": { "level": "warn", "fix": "none" } },
       "style": { "noNonNullAssertion": "off" },
       "suspicious": { "noImplicitAnyLet": "off", "noAssignInExpressions": "off" }
     }

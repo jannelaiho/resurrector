@@ -18,6 +18,7 @@ const verdict = (commit: string, result = 'no blocking findings') =>
   `## Independent review of ${commit.slice(0, 7)}\nBase: main\nVerdict: ${result}\nReviewer: x`;
 const review = (commit: string, result?: string) => ({
   body: verdict(commit, result),
+  comments: [] as string[],
   commit,
   state: 'COMMENTED',
   trusted: true,
@@ -31,6 +32,7 @@ const ready: PullFacts = {
   body: 'Closes #3\n',
   outside: false,
   authorEmails: ['noreply@anthropic.com'],
+  mergeEmail: '1+x@users.noreply.github.com',
   behindBy: 0,
   reviews: [review(HEAD)],
   checks: [{ name: 'test', app: 'github-actions', status: 'completed', conclusion: 'success' }],
@@ -52,6 +54,8 @@ const refusals: [string, Partial<PullFacts>, RegExp][] = [
   ],
   ['no issue', { body: 'Hello' }, /names no issue/],
   ['personal address', { authorEmails: ['someone@example.com'] }, /personal/],
+  ['a merge that publishes an address', { mergeEmail: 'a@example.com' }, /would publish/],
+  ['no trial merge', { mergeEmail: null }, /no trial merge/],
   ['behind main', { behindBy: 1 }, /behind main/],
   ['no CI', { checks: [] }, /has not run/],
   ['only another app', { checks: [{ ...ready.checks[0]!, app: 'other' }] }, /has not run/],
@@ -69,6 +73,18 @@ const refusals: [string, Partial<PullFacts>, RegExp][] = [
   [
     'a newer verdict that cannot be read',
     { reviews: [review(HEAD), { ...review(HEAD), body: '**Verdict:** blocking findings' }] },
+    /No independent review/,
+  ],
+  [
+    'a later objection in plain words',
+    { reviews: [review(HEAD), { ...review(HEAD), body: 'Blocking: cuts power' }] },
+    /No independent review/,
+  ],
+  [
+    'a later objection in a line comment',
+    {
+      reviews: [review(HEAD), { ...review(HEAD), body: '', comments: ['**Blocking:** x'] }],
+    },
     /No independent review/,
   ],
   [
