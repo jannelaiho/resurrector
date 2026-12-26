@@ -58,7 +58,9 @@ export class Store {
     this.#db.exec('BEGIN IMMEDIATE');
     try {
       this.#db
-        .prepare('INSERT INTO machine VALUES (?, ?) ON CONFLICT (device) DO UPDATE SET state = excluded.state')
+        .prepare(
+          'INSERT INTO machine VALUES (?, ?) ON CONFLICT (device) DO UPDATE SET state = excluded.state',
+        )
         .run(this.#device, JSON.stringify(state));
       if (sample) {
         this.#db
@@ -74,7 +76,16 @@ export class Store {
              ON CONFLICT (device, detected_at) DO UPDATE SET
                attempts = excluded.attempts, outcome = excluded.outcome, revived_at = excluded.revived_at`,
           )
-          .run(this.#device, i.detectedAt, i.deadSince, i.stateBefore, i.stateBeforeSince, i.attempts, i.outcome, i.revivedAt);
+          .run(
+            this.#device,
+            i.detectedAt,
+            i.deadSince,
+            i.stateBefore,
+            i.stateBeforeSince,
+            i.attempts,
+            i.outcome,
+            i.revivedAt,
+          );
       }
       this.#db.exec('COMMIT');
     } catch (err) {
@@ -92,13 +103,17 @@ export class Store {
   }
 
   incident(id: number): StoredIncident | null {
-    const row = this.#db.prepare('SELECT * FROM incidents WHERE device = ? AND id = ?').get(this.#device, id);
+    const row = this.#db
+      .prepare('SELECT * FROM incidents WHERE device = ? AND id = ?')
+      .get(this.#device, id);
     return row ? toIncident(row) : null;
   }
 
   samples(from: number, to: number): Sample[] {
     return this.#db
-      .prepare('SELECT at, output, watts FROM samples WHERE device = ? AND at BETWEEN ? AND ? ORDER BY at')
+      .prepare(
+        'SELECT at, output, watts FROM samples WHERE device = ? AND at BETWEEN ? AND ? ORDER BY at',
+      )
       .all(this.#device, from, to)
       .map((r) => ({ at: r.at as number, output: r.output === 1, watts: r.watts as number }));
   }

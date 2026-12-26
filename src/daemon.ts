@@ -2,7 +2,15 @@ import { FAILSAFE_MARGIN_SECONDS, machineConfig, type Config } from './config.ts
 import type { Store } from './log.ts';
 import { describe, send, type Notification, type NotifyEvent } from './notify.ts';
 import type { Plug } from './shelly.ts';
-import { initialState, resume, step, type Effect, type Incident, type MachineState, type Sample } from './state-machine.ts';
+import {
+  initialState,
+  resume,
+  step,
+  type Effect,
+  type Incident,
+  type MachineState,
+  type Sample,
+} from './state-machine.ts';
 
 const UNREACHABLE_AFTER_MS = 10 * 60 * 1000;
 const PRUNE_EVERY_MS = 60 * 60 * 1000;
@@ -45,7 +53,7 @@ export class Daemon {
     this.#now = deps.now ?? Date.now;
     this.#print = deps.print ?? console.log;
     const target = deps.config.notify;
-    this.#notify = deps.notify ?? (async (n, text) => target ? send(target, n, text) : undefined);
+    this.#notify = deps.notify ?? (async (n, text) => (target ? send(target, n, text) : undefined));
 
     const saved = this.#store.loadState();
     if (saved) {
@@ -53,7 +61,8 @@ export class Daemon {
       this.#state = state;
       this.#unsaved = incidentsIn(effects);
       this.#startupEffects = effects;
-      if (state.recovery) this.#print('continuing a recovery that was under way when the last run stopped');
+      if (state.recovery)
+        this.#print('continuing a recovery that was under way when the last run stopped');
     } else {
       this.#state = initialState(this.#now());
     }
@@ -70,7 +79,9 @@ export class Daemon {
         (this.#dryRun ? ' (dry run: the plug will never be switched)' : ''),
     );
     if (this.#state.armedAt === null) {
-      this.#print('not armed yet: 0 W is not trusted to mean dead until the device has proven that its standby is normally above 0 W');
+      this.#print(
+        'not armed yet: 0 W is not trusted to mean dead until the device has proven that its standby is normally above 0 W',
+      );
     }
     while (!signal.aborted) {
       await this.tick();
@@ -97,7 +108,12 @@ export class Daemon {
     let sample: Sample;
     try {
       const status = await this.#plug.getStatus();
-      sample = { at: this.#now(), output: status.output, watts: status.watts, timerRunning: status.timerRunning };
+      sample = {
+        at: this.#now(),
+        output: status.output,
+        watts: status.watts,
+        timerRunning: status.timerRunning,
+      };
       this.#checkTimer(status.output && status.timerRunning);
     } catch (err) {
       if (this.#failedPolls === 0) this.#failingSince = this.#now();
@@ -132,8 +148,14 @@ export class Daemon {
     if (!saved) this.#unsaved.push(...incidentsIn(effects));
     this.#state = state;
 
-    if (state.phase !== before.phase) this.#print(`${before.phase} -> ${state.phase} (${sample.watts} W)`);
-    if (state.armedAt !== before.armedAt) this.#print(state.armedAt === null ? 'no longer armed' : 'armed: the device woke from a long non-zero standby');
+    if (state.phase !== before.phase)
+      this.#print(`${before.phase} -> ${state.phase} (${sample.watts} W)`);
+    if (state.armedAt !== before.armedAt)
+      this.#print(
+        state.armedAt === null
+          ? 'no longer armed'
+          : 'armed: the device woke from a long non-zero standby',
+      );
 
     for (const effect of effects) await this.#perform(effect, sample.at);
 
@@ -152,12 +174,16 @@ export class Daemon {
       if (this.#dryRun) return; // The detector never asks for this in a dry run. Belt and braces.
       const { failsafe } = this.#config.recovery;
       const revert =
-        !effect.on && failsafe ? this.#config.timing.offSeconds + FAILSAFE_MARGIN_SECONDS : undefined;
+        !effect.on && failsafe
+          ? this.#config.timing.offSeconds + FAILSAFE_MARGIN_SECONDS
+          : undefined;
       try {
         await this.#plug.setOutput(effect.on, revert);
         this.#print(`switched plug ${effect.on ? 'on' : 'off'}`);
       } catch (err) {
-        this.#print(`could not switch plug ${effect.on ? 'on' : 'off'}, will retry: ${(err as Error).message}`);
+        this.#print(
+          `could not switch plug ${effect.on ? 'on' : 'off'}, will retry: ${(err as Error).message}`,
+        );
       }
     } else if (effect.type === 'notify') {
       this.#tell(effect.event, at, effect.incident);

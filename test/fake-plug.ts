@@ -55,8 +55,18 @@ export class FakePlug {
           res.end(JSON.stringify(value));
         };
         if (this.broken) return reply(500, {});
-        if (this.password !== null && !this.#authorized(req.method!, req.url!, req.headers.authorization)) {
-          return reply(401, {}, { 'www-authenticate': 'Digest qop="auth", realm="fake-plug", nonce="bm9uY2U=", algorithm=SHA-256' });
+        if (
+          this.password !== null &&
+          !this.#authorized(req.method!, req.url!, req.headers.authorization)
+        ) {
+          return reply(
+            401,
+            {},
+            {
+              'www-authenticate':
+                'Digest qop="auth", realm="fake-plug", nonce="bm9uY2U=", algorithm=SHA-256',
+            },
+          );
         }
         const { id, method, params } = JSON.parse(body);
         const result = this.#rpc(method, params);
@@ -74,9 +84,13 @@ export class FakePlug {
   }
 
   #authorized(method: string, uri: string, header = ''): boolean {
-    const f = Object.fromEntries([...header.matchAll(/(\w+)="?([^",]+)"?/g)].map((m) => [m[1], m[2]]));
+    const f = Object.fromEntries(
+      [...header.matchAll(/(\w+)="?([^",]+)"?/g)].map((m) => [m[1], m[2]]),
+    );
     const ha1 = sha256(`admin:fake-plug:${this.password}`);
-    const expected = sha256(`${ha1}:bm9uY2U=:${f.nc}:${f.cnonce}:auth:${sha256(`${method}:${uri}`)}`);
+    const expected = sha256(
+      `${ha1}:bm9uY2U=:${f.nc}:${f.cnonce}:auth:${sha256(`${method}:${uri}`)}`,
+    );
     return f.username === 'admin' && f.response === expected;
   }
 
@@ -101,7 +115,8 @@ export class FakePlug {
           on: params.on,
           ...(params.toggle_after === undefined ? {} : { toggle_after: params.toggle_after }),
         });
-        if (params.toggle_after) this.#timer = { at: this.now + params.toggle_after * 1000, on: !params.on };
+        if (params.toggle_after)
+          this.#timer = { at: this.now + params.toggle_after * 1000, on: !params.on };
         // The worst case: the old timer lives on and flips whatever it finds.
         else if (this.keepsTimer && this.#timer) this.#timer.on = !params.on;
         else this.#timer = null;

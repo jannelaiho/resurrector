@@ -21,7 +21,9 @@ export function localTime(at: number): string {
 }
 
 export function standbyBeforeDeath(i: Incident): number | null {
-  return i.stateBefore === 'STANDBY' && i.stateBeforeSince !== null ? i.deadSince - i.stateBeforeSince : null;
+  return i.stateBefore === 'STANDBY' && i.stateBeforeSince !== null
+    ? i.deadSince - i.stateBeforeSince
+    : null;
 }
 
 function median(values: number[]): number | null {
@@ -50,10 +52,17 @@ export function formatLog(incidents: StoredIncident[], now: number, limit: numbe
     }),
   ];
   const widths = rows[0]!.map((_, c) => Math.max(...rows.map((r) => r[c]!.length)));
-  const table = rows.map((r) => r.map((cell, c) => cell.padEnd(widths[c]!)).join('  ').trimEnd());
+  const table = rows.map((r) =>
+    r
+      .map((cell, c) => cell.padEnd(widths[c]!))
+      .join('  ')
+      .trimEnd(),
+  );
 
   const recent = incidents.filter((i) => now - i.deadSince < 30 * DAY_MS);
-  const earlier = incidents.filter((i) => now - i.deadSince >= 30 * DAY_MS && now - i.deadSince < 60 * DAY_MS);
+  const earlier = incidents.filter(
+    (i) => now - i.deadSince >= 30 * DAY_MS && now - i.deadSince < 60 * DAY_MS,
+  );
   const standby = (list: StoredIncident[]) => {
     const m = median(list.map(standbyBeforeDeath).filter((v) => v !== null));
     return m === null ? '' : `, median ${duration(m)} in standby first`;

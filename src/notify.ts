@@ -12,7 +12,8 @@ export interface Notification {
   incident: Incident | null;
 }
 
-const UNTIL_PROVEN = 'Nothing will be switched until it has proven that its standby is normally above 0 W.';
+const UNTIL_PROVEN =
+  'Nothing will be switched until it has proven that its standby is normally above 0 W.';
 
 export function describe(n: Notification, offSeconds: number): string {
   const { device, incident } = n;
@@ -40,9 +41,7 @@ export function describe(n: Notification, offSeconds: number): string {
     case 'interrupted':
       return `The plug for ${device} was switched off during recovery. Leaving it off.`;
     case 'not_armed':
-      return (
-        `${device} draws 0 W. That may be its normal standby. ` + UNTIL_PROVEN
-      );
+      return `${device} draws 0 W. That may be its normal standby. ` + UNTIL_PROVEN;
     case 'abandoned':
       return `A recovery of ${device} was under way, but this is a dry run. The plug may be off; switch it on yourself.`;
     case 'unreachable':
@@ -59,7 +58,8 @@ export function buildRequest(
   n: Notification,
   text: string,
 ): { headers: Record<string, string>; body: string } {
-  if (target.format === 'text') return { headers: { 'content-type': 'text/plain; charset=utf-8' }, body: text };
+  if (target.format === 'text')
+    return { headers: { 'content-type': 'text/plain; charset=utf-8' }, body: text };
   const { incident } = n;
   const payload =
     target.format === 'discord'
@@ -91,7 +91,11 @@ export async function send(
   const request = buildRequest(target, n, text);
   for (let attempt = 0; ; attempt++) {
     try {
-      const res = await fetch(target.url, { method: 'POST', ...request, signal: AbortSignal.timeout(10_000) });
+      const res = await fetch(target.url, {
+        method: 'POST',
+        ...request,
+        signal: AbortSignal.timeout(10_000),
+      });
       await res.body?.cancel();
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       return;

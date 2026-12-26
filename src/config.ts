@@ -38,7 +38,11 @@ class Section {
   #known = new Set<string>();
 
   constructor(path: string, value: unknown) {
-    if (value !== undefined && value !== null && (typeof value !== 'object' || Array.isArray(value))) {
+    if (
+      value !== undefined &&
+      value !== null &&
+      (typeof value !== 'object' || Array.isArray(value))
+    ) {
       throw new ConfigError(`${path || 'config'} must be a mapping`);
     }
     this.#path = path;
@@ -60,14 +64,22 @@ class Section {
 
   string(key: string, fallback?: string): string {
     const v = this.raw(key) ?? fallback;
-    if (typeof v !== 'string' || v.trim() === '') throw new ConfigError(`${this.name(key)} must be a non-empty string`);
+    if (typeof v !== 'string' || v.trim() === '')
+      throw new ConfigError(`${this.name(key)} must be a non-empty string`);
     return v.trim();
   }
 
   number(key: string, fallback: number, min: number, integer = false): number {
     const v = this.raw(key) ?? fallback;
-    if (typeof v !== 'number' || !Number.isFinite(v) || v < min || (integer && !Number.isInteger(v))) {
-      throw new ConfigError(`${this.name(key)} must be ${integer ? 'a whole number' : 'a number'} of at least ${min}`);
+    if (
+      typeof v !== 'number' ||
+      !Number.isFinite(v) ||
+      v < min ||
+      (integer && !Number.isInteger(v))
+    ) {
+      throw new ConfigError(
+        `${this.name(key)} must be ${integer ? 'a whole number' : 'a number'} of at least ${min}`,
+      );
     }
     return v;
   }
@@ -138,7 +150,8 @@ export function parseConfig(text: string, baseDir: string, env: NodeJS.ProcessEn
   if (config.thresholds.onAboveWatts <= config.thresholds.deadBelowWatts) {
     throw new ConfigError('thresholds.onAboveWatts must be higher than thresholds.deadBelowWatts');
   }
-  if (config.timing.pollSeconds > 60) throw new ConfigError('timing.pollSeconds must be at most 60');
+  if (config.timing.pollSeconds > 60)
+    throw new ConfigError('timing.pollSeconds must be at most 60');
   if (config.timing.pollSeconds * 2 > config.timing.deadForSeconds) {
     throw new ConfigError('timing.deadForSeconds must be at least twice timing.pollSeconds');
   }
@@ -186,7 +199,8 @@ export function machineConfig(c: Config, dryRun: boolean): MachineConfig {
     // Room for two lost polls with their timeouts, plus slack. Never longer than
     // the proof itself.
     maxGapMs:
-      1000 * Math.min(c.timing.pollSeconds * 3 + REQUEST_TIMEOUT_SECONDS * 2 + 5, c.timing.deadForSeconds),
+      1000 *
+      Math.min(c.timing.pollSeconds * 3 + REQUEST_TIMEOUT_SECONDS * 2 + 5, c.timing.deadForSeconds),
     failsafeMs: c.recovery.failsafe ? 1000 * (c.timing.offSeconds + FAILSAFE_MARGIN_SECONDS) : null,
     maxAttempts: c.recovery.maxAttempts,
     trustAfterMs: c.recovery.trustAfterHours * 60 * 60 * 1000,
