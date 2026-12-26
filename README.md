@@ -59,8 +59,8 @@ file starts in dry-run mode).
 
 - **It waits for proof.** 0 W only means death once the device has gone from at
   least 30 minutes of non-zero standby back to on. Until then nothing is
-  switched. If a power-cycle doesn't help and the device later wakes up without
-  one, it probably wasn't dead, so it has to prove itself again. This is there for
+  switched. It has to prove itself again if a power-cycle doesn't help and it later
+  wakes up without one, or if it sinks back to 0 W soon after being revived. This is there for
   devices whose healthy standby is 0 W, which this tool cannot help.
 - **It tries once per death**, and at most three times in 24 hours. After that it
   tells you and stops.
@@ -69,7 +69,8 @@ file starts in dry-run mode).
 - **It survives a restart.** A recovery interrupted by a crash or reboot is
   finished on the next start.
 - **It speaks up.** With a webhook set, you hear about deaths and recoveries, a
-  plug that has not answered for ten minutes, and a database it can't write.
+  plug that has not answered for ten minutes, and a database that stops being
+  writable. If the database can't be opened at all, `run` exits with an error.
 - **It has a failsafe.** The daemon times the cut itself, but it also asks the plug
   to switch back on five minutes later than planned, in case the daemon never
   returns. Turn this off with `recovery.failsafe: false`.
@@ -113,7 +114,7 @@ webhook, or `json` (the default) for Home Assistant and everything else.
   cycled once, which is harmless.
 - Shelly's documentation does not say what happens to the failsafe timer when the
   daemon switches the plug on first. If it isn't cancelled, the plug turns off once
-  more, about five minutes after the recovery, and the daemon turns it straight back on.
+  more, about five minutes after the recovery, and the daemon turns it back on.
 - After replacing the TV, give the new one a new `device` name, or it inherits the
   old one's proof.
 

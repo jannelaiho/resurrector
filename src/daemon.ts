@@ -70,7 +70,7 @@ export class Daemon {
         (this.#dryRun ? ' (dry run: the plug will never be switched)' : ''),
     );
     if (this.#state.armedAt === null) {
-      this.#print('not armed yet: waiting to see a long non-zero standby, and the device wake from it, before trusting 0 W to mean dead');
+      this.#print('not armed yet: 0 W is not trusted to mean dead until the device has woken from a long non-zero standby');
     }
     while (!signal.aborted) {
       await this.tick();
@@ -97,7 +97,7 @@ export class Daemon {
     let sample: Sample;
     try {
       const status = await this.#plug.getStatus();
-      sample = { at: this.#now(), output: status.output, watts: status.watts };
+      sample = { at: this.#now(), output: status.output, watts: status.watts, timerRunning: status.timerRunning };
       this.#checkTimer(status.output && status.timerRunning);
     } catch (err) {
       if (this.#failedPolls === 0) this.#failingSince = this.#now();
@@ -133,7 +133,7 @@ export class Daemon {
     this.#state = state;
 
     if (state.phase !== before.phase) this.#print(`${before.phase} -> ${state.phase} (${sample.watts} W)`);
-    if (state.armedAt !== before.armedAt) this.#print(state.armedAt === null ? 'no longer armed' : 'armed: this device has a non-zero standby');
+    if (state.armedAt !== before.armedAt) this.#print(state.armedAt === null ? 'no longer armed' : 'armed: the device woke from a long non-zero standby');
 
     for (const effect of effects) await this.#perform(effect, sample.at);
 

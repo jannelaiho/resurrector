@@ -17,8 +17,8 @@ class Rig {
     this.cfg = { ...base, ...cfg };
   }
 
-  sample(watts: number, output = true): Effect[] {
-    const r = step(this.state, { at: this.at, output, watts }, this.cfg);
+  sample(watts: number, output = true, timerRunning = false): Effect[] {
+    const r = step(this.state, { at: this.at, output, watts, timerRunning }, this.cfg);
     this.state = r.state;
     this.effects.push(...r.effects);
     this.at += 15_000;
@@ -139,7 +139,7 @@ test('a power blip during verification is not a recovery', () => {
 
 test('daily limit', () => {
   const rig = died({ maxPerDay: 2 });
-  for (let i = 0; i < 2; i++) rig.feed(5.25, 0, false).feed(5, 2).feed(2.25, 0);
+  for (let i = 0; i < 2; i++) rig.feed(5.25, 0, false).feed(40, 2).feed(2.25, 0);
   assert.equal(rig.state.phase, 'DEAD_CONFIRMED');
   assert.equal(rig.lastIncident!.outcome, 'rate_limited');
   assert.deepEqual(rig.switches, [false, true, false, true]);
@@ -302,15 +302,102 @@ test('the daily limit expires', () => {
   assert.deepEqual(rig.switches, [false, true, false]);
 });
 
-test('an "off" when the failsafe timer is due is undone, any other is respected', () => {
+/** Recovered, with the plug's failsafe timer due at `due`. */
+function recoveredWithTimer(timerRunning: boolean) {
   const rig = died();
-  const cutAt = rig.at - 15_000;
-  rig.feed(5.25, 0, false).feed(4, 2);
+  const due = rig.at - 15_000 + 600_000;
+  rig.feed(5.25, 0, false);
+  while (rig.at < due) rig.sample(2, true, timerRunning);
   assert.equal(rig.state.phase, 'STANDBY');
-  rig.at = cutAt + 600_000;
+  return rig;
+}
+
+test('an "off" by the failsafe timer is undone once', () => {
+  const rig = recoveredWithTimer(true);
   rig.sample(0, false);
   assert.deepEqual(rig.switches, [false, true, true]);
-  rig.feed(5, 2).feed(60, 0, false);
+  rig.sample(2);
+  rig.feed(60, 0, false);
   assert.deepEqual(rig.switches, [false, true, true]);
   assert.equal(rig.state.phase, 'PLUG_OFF');
+});
+
+test('an "off" by the failsafe timer is undone even if noticed late', () => {
+  const rig = recoveredWithTimer(true);
+  rig.at += 30 * MIN;
+  rig.sample(0, false);
+  assert.deepEqual(rig.switches, [false, true, true]);
+});
+
+test('an "off" by a person at the same moment is respected', () => {
+  const rig = recoveredWithTimer(false).feed(5, 0, false);
+  assert.deepEqual(rig.switches, [false, true]);
+  assert.equal(rig.state.phase, 'PLUG_OFF');
+});
+
+test('a dry run never undoes a failsafe "off"', () => {
+  const rig = recoveredWithTimer(true);
+  rig.state = resume(rig.state, true, rig.at).state;
+  rig.sample(0, false);
+  assert.deepEqual(rig.switches, [false, true]);
+});
+
+test('back at 0 W soon after being revived: no second cut', () => {
+  const rig = died().feed(5.25, 0, false).feed(1.5, 12).feed(3 * 24 * 60, 0);
+  assert.deepEqual(rig.switches, [false, true]);
+  assert.deepEqual(rig.events, ['death', 'recovered', 'relapsed']);
+});
+
+test('a TV that dies every week is revived every week', () => {
+  const rig = armed();
+  for (let week = 0; week < 4; week++) {
+    rig.feed(2.25, 0).feed(5.25, 0, false);
+    for (let day = 0; day < 7; day++) rig.feed(20 * 60, 2).feed(4 * 60, 86);
+    rig.feed(60, 2);
+  }
+  assert.equal(rig.switches.length, 8);
+  assert.ok(!rig.events.includes('relapsed'));
+});
+
+test('unplugging the plug after a failed cycle is not a false alarm', () => {
+  const rig = died().feed(5.25, 0, false).feed(10, 0);
+  rig.at += 5 * MIN;
+  rig.feed(5, 2);
+  assert.ok(!rig.events.includes('false_alarm'));
+  assert.notEqual(rig.state.armedAt, null);
+  // The next failure is judged on its own.
+  rig.feed(40, 2).feed(2.25, 0).feed(5.25, 0, false).feed(10, 0).feed(5, 86);
+  assert.ok(rig.events.includes('false_alarm'));
+});
+
+test('waking up unaided after the daily limit disarms', () => {
+  const rig = died({ maxPerDay: 1 }).feed(5.25, 0, false).feed(40, 2).feed(10, 0).feed(5, 86);
+  assert.deepEqual(rig.events, ['death', 'recovered', 'death', 'false_alarm']);
+  assert.equal(rig.state.armedAt, null);
+});
+
+test('a gap or a switched-off plug between standby and ON does not arm', () => {
+  const gap = new Rig().feed(40, 2);
+  gap.at += 30 * MIN;
+  gap.feed(5, 86);
+  assert.equal(gap.state.armedAt, null);
+  assert.equal(new Rig().feed(40, 2).feed(1, 0, false).feed(5, 86).state.armedAt, null);
+});
+
+test('a gap interrupts the proof that a recovery worked', () => {
+  const rig = died().feed(5.25, 0, false).feed(0.75, 2);
+  rig.at += 5 * MIN;
+  rig.sample(2);
+  assert.equal(rig.state.phase, 'RECOVERING');
+});
+
+test('state saved by an older version: its arming does not count, and deaths are still found', () => {
+  const { armedWatts, zeroCount, standbyProven, plugCycled, retry, onProbation, failsafeAt, timerSeen, ...old } =
+    armed().state;
+  const rig = armed();
+  rig.state = resume(old, false, rig.at).state;
+  rig.feed(60, 0);
+  assert.deepEqual(rig.switches, []);
+  rig.feed(40, 2).feed(5, 86).feed(40, 2).feed(2.25, 0);
+  assert.deepEqual(rig.switches, [false]);
 });

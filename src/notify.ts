@@ -12,6 +12,8 @@ export interface Notification {
   incident: Incident | null;
 }
 
+const UNTIL_PROVEN = 'Nothing will be switched until it has woken from a long standby above 0 W.';
+
 export function describe(n: Notification, offSeconds: number): string {
   const { device, incident } = n;
   switch (n.event) {
@@ -32,14 +34,13 @@ export function describe(n: Notification, offSeconds: number): string {
       return `The plug for ${device} was switched off during recovery. Leaving it off.`;
     case 'not_armed':
       return (
-        `${device} draws 0 W, but it has never been seen in a non-zero standby, ` +
-        `so this may be normal. Nothing will be switched until it has been.`
+        `${device} draws 0 W. That may be its normal standby, because it has not proven otherwise yet. ` +
+        UNTIL_PROVEN
       );
+    case 'relapsed':
+      return `${device} is back at 0 W soon after being revived, so that may be its normal standby. ${UNTIL_PROVEN}`;
     case 'false_alarm':
-      return (
-        `${device} came back without a power-cycle after the last one did not help, so it may not have been dead. ` +
-        `Nothing will be switched until it has shown a long non-zero standby again.`
-      );
+      return `${device} woke up, but not because of the plug. Unless you unplugged it, it may not have been dead. ${UNTIL_PROVEN}`;
     case 'abandoned':
       return `A recovery of ${device} was under way, but this is a dry run. The plug may be off; switch it on yourself.`;
     case 'unreachable':

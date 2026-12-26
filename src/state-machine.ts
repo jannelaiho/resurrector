@@ -72,12 +72,16 @@ export interface MachineState {
   recovery: Recovery | null;
   /** Open until the device draws power again. */
   incident: Incident | null;
-  /** Someone switched the plug off since the incident was opened. */
+  /** The device may have been power-cycled by someone since the incident was opened. */
   plugCycled: boolean;
   /** A death seen in a dry run, waiting for a live attempt. */
   retry: Incident | null;
+  /** We revived the device, and it has not shown a long non-zero standby since. */
+  onProbation: boolean;
   /** When the plug's failsafe timer from our last "off" is due. */
   failsafeAt: number | null;
+  /** The plug was still running a timer when we last saw it on. */
+  timerSeen: boolean;
   /** Start times of recent recoveries, for the daily limit. */
   recoveries: number[];
 }
@@ -86,6 +90,7 @@ export interface Sample {
   at: number;
   output: boolean;
   watts: number;
+  timerRunning?: boolean;
 }
 
 export interface MachineConfig {
@@ -105,7 +110,7 @@ export interface MachineConfig {
   dryRun: boolean;
 }
 
-export type NotifyEvent = 'death' | 'recovered' | 'failed' | 'self_recovered' | 'interrupted' | 'not_armed' | 'false_alarm' | 'abandoned';
+export type NotifyEvent = 'death' | 'recovered' | 'failed' | 'self_recovered' | 'interrupted' | 'not_armed' | 'false_alarm' | 'relapsed' | 'abandoned';
 
 export type Effect =
   | { type: 'switch'; on: boolean }
@@ -141,7 +146,9 @@ export function initialState(at: number): MachineState {
     incident: null,
     plugCycled: false,
     retry: null,
+    onProbation: false,
     failsafeAt: null,
+    timerSeen: false,
     recoveries: [],
   };
 }
@@ -151,8 +158,11 @@ export function initialState(at: number): MachineState {
  * continued by a live run, but a dry run must not touch the plug, and a death
  * that was only watched in a dry run deserves a real attempt in a live one.
  */
-export function resume(saved: MachineState, dryRun: boolean, at: number): StepResult {
-  const s = structuredClone(saved);
+export function resume(saved: Partial<MachineState>, dryRun: boolean, at: number): StepResult {
+  // An older version may have saved fewer fields. Its arming was easier to fool,
+  // so it does not count.
+  const s: MachineState = { ...initialState(at), ...structuredClone(saved) };
+  if (saved.armedWatts === undefined) disarm(s);
   const effects: Effect[] = [];
   const abandonRecovery = dryRun && s.recovery !== null;
   const retryDryRun = !dryRun && s.incident?.outcome === 'dry_run';
@@ -183,6 +193,8 @@ export function step(prev: MachineState, sample: Sample, cfg: MachineConfig): St
     clearZero(s);
     s.standbyRunSince = null;
     s.standbyProven = false;
+    // Pulling the plug from the wall looks like this too.
+    if (s.incident) s.plugCycled = true;
     if (s.recovery) {
       s.recovery.aliveSince = null;
       if (s.recovery.step === 'cut') s.recovery.needsProof = true;
@@ -198,7 +210,9 @@ export function step(prev: MachineState, sample: Sample, cfg: MachineConfig): St
   // Proof against a lower threshold says nothing about readings above it.
   if (s.armedAt !== null && s.armedWatts < cfg.deadBelowWatts) disarm(s);
 
-  if (failsafeMisfired(s, sample, cfg)) effects.push({ type: 'switch', on: true });
+  if (sample.output) s.timerSeen = sample.timerRunning ?? false;
+
+  if (failsafeMisfired(s, sample)) effects.push({ type: 'switch', on: true });
   else if (s.recovery) stepRecovery(s, s.recovery, sample, cfg, effects);
   else if (!sample.output) stepPlugOff(s, sample);
   else if (sample.watts >= cfg.deadBelowWatts) stepAlive(s, sample, cfg, effects);
@@ -234,15 +248,16 @@ function provenDead(s: MachineState, at: number, cfg: MachineConfig): boolean {
 
 /**
  * Shelly does not document whether switching on cancels the failsafe timer. If
- * it does not, the timer turns the plug off again when it is due. An "off" at
- * exactly that moment is ours to undo, not a person's wish.
+ * it does not, the timer turns the plug off again when it is due. If the plug
+ * was last seen on with a timer running, and is off once that timer is due, that
+ * was the timer and not a person.
  */
-function failsafeMisfired(s: MachineState, { at, output }: Sample, cfg: MachineConfig): boolean {
+function failsafeMisfired(s: MachineState, { at, output }: Sample): boolean {
   // PLUG_OFF: it was already off before the timer was due, so that was a person.
-  if (output || s.failsafeAt === null || s.phase === 'PLUG_OFF') return false;
+  if (output || !s.timerSeen || s.failsafeAt === null || s.phase === 'PLUG_OFF') return false;
   if (s.recovery && s.recovery.step !== 'verify') return false;
   // The plug counts from when it got the command, which is a moment later than we do.
-  return at >= s.failsafeAt - 5_000 && at <= s.failsafeAt + cfg.maxGapMs + 30_000;
+  return at >= s.failsafeAt - 5_000;
 }
 
 function emitIncident(s: MachineState, effects: Effect[]): void {
@@ -296,7 +311,10 @@ function stepAlive(s: MachineState, { at, watts }: Sample, cfg: MachineConfig, e
 
   if (kind === 'STANDBY') {
     s.standbyRunSince ??= at;
-    if (at - s.standbyRunSince >= cfg.armAfterMs) s.standbyProven = true;
+    if (at - s.standbyRunSince >= cfg.armAfterMs) {
+      s.standbyProven = true;
+      s.onProbation = false;
+    }
   } else {
     s.standbyRunSince = null;
     if (s.phase === 'ON' && s.standbyProven && s.armedAt === null) {
@@ -313,9 +331,11 @@ function closeIncident(s: MachineState, revivedAt: number, effects: Effect[]): v
   if (!s.incident) return;
   s.incident.revivedAt = revivedAt;
   emitIncident(s, effects);
-  // Our power-cycle did nothing, and then it woke up without one. It was
-  // probably never dead, so 0 W can't be trusted until it has proven itself again.
-  if (s.incident.outcome === 'failed' && !s.plugCycled) {
+  // It woke up without a power-cycle that we know of. It may never have been
+  // dead, so 0 W can't be trusted until it has proven itself again. In a dry run
+  // this is no evidence: there a person is expected to fix it.
+  const { outcome } = s.incident;
+  if ((outcome === 'failed' || outcome === 'rate_limited') && !s.plugCycled) {
     emitNotify(s, 'false_alarm', effects);
     disarm(s);
   }
@@ -343,6 +363,16 @@ function stepZero(s: MachineState, { at }: Sample, cfg: MachineConfig, effects: 
       s.unarmedNotified = true;
       emitNotify(s, 'not_armed', effects);
     }
+    return;
+  }
+
+  // A healthy device with a 0 W standby also draws power for a while after a
+  // power-cycle, and then sinks back. That must not become a loop.
+  if (s.onProbation) {
+    s.onProbation = false;
+    disarm(s);
+    s.unarmedNotified = true;
+    emitNotify(s, 'relapsed', effects);
     return;
   }
 
@@ -449,6 +479,7 @@ function stepRecovery(
         s.alive = { state: kind, since: r.aliveSince };
         s.standbyRunSince = null;
         finish(s, 'recovered', 'recovered', effects);
+        s.onProbation = true;
         s.incident = null;
         enter(s, kind, r.aliveSince);
         return;
