@@ -12,7 +12,7 @@ export interface Notification {
   incident: Incident | null;
 }
 
-const UNTIL_PROVEN = 'Nothing will be switched until it has woken from a long standby above 0 W.';
+const UNTIL_PROVEN = 'Nothing will be switched until it has proven that its standby is normally above 0 W.';
 
 export function describe(n: Notification, offSeconds: number): string {
   const { device, incident } = n;
@@ -41,8 +41,7 @@ export function describe(n: Notification, offSeconds: number): string {
       return `The plug for ${device} was switched off during recovery. Leaving it off.`;
     case 'not_armed':
       return (
-        `${device} draws 0 W. That may be its normal standby, because it has not proven otherwise yet. ` +
-        UNTIL_PROVEN
+        `${device} draws 0 W. That may be its normal standby. ` + UNTIL_PROVEN
       );
     case 'abandoned':
       return `A recovery of ${device} was under way, but this is a dry run. The plug may be off; switch it on yourself.`;

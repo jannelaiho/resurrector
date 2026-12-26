@@ -70,7 +70,7 @@ export class Daemon {
         (this.#dryRun ? ' (dry run: the plug will never be switched)' : ''),
     );
     if (this.#state.armedAt === null) {
-      this.#print('not armed yet: 0 W is not trusted to mean dead until the device has woken from a long non-zero standby');
+      this.#print('not armed yet: 0 W is not trusted to mean dead until the device has proven that its standby is normally above 0 W');
     }
     while (!signal.aborted) {
       await this.tick();

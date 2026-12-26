@@ -43,8 +43,8 @@ export interface Recovery {
   step: 'cut' | 'wait' | 'verify';
   /** We lost sight of the device before the cut, so its death must be proven again. */
   needsProof: boolean;
-  /** "Off" commands sent in this step. */
-  cuts: number;
+  /** Start of an unbroken run of unanswered "off" commands. */
+  cutSince: number;
   offSince: number | null;
   onSince: number | null;
   aliveSince: number | null;
@@ -128,7 +128,7 @@ export interface StepResult {
 const LOST_TRACK_MS = 60 * 60 * 1000;
 /** Two readings are too few to call something dead, however far apart they are. */
 const MIN_ZERO_SAMPLES = 3;
-const MAX_CUT_COMMANDS = 40;
+const GIVE_UP_CUT_MS = 10 * 60 * 1000;
 const FAILSAFE_GRACE_MS = 30_000;
 
 export function initialState(at: number): MachineState {
@@ -160,21 +160,23 @@ export function initialState(at: number): MachineState {
  */
 export function resume(saved: Partial<MachineState>, dryRun: boolean, at: number): StepResult {
   // An older version may have saved fewer fields. Its arming was easier to fool,
-  // so it does not count, and neither does a cut that was ordered because of it.
+  // so it does not count. A cut ordered because of it is not repeated, but if the
+  // plug did obey, the power still has to come back.
   const s: MachineState = { ...initialState(at), ...structuredClone(saved) };
   const outdated = saved.probation === undefined;
   if (outdated) {
     disarm(s);
     s.probation = 0;
+    if (s.recovery?.step === 'cut') s.recovery = { ...s.recovery, step: 'wait', offSince: at };
   }
   const effects: Effect[] = [];
-  const abandonRecovery = (dryRun && s.recovery !== null) || (outdated && s.recovery?.step === 'cut');
+  const abandonRecovery = dryRun && s.recovery !== null;
   const retryDryRun = !dryRun && s.incident?.outcome === 'dry_run';
   if (abandonRecovery || retryDryRun) {
     if (abandonRecovery && s.incident) {
       s.incident.outcome = 'interrupted';
       emitIncident(s, effects);
-      if (dryRun) emitNotify(s, 'abandoned', effects);
+      emitNotify(s, 'abandoned', effects);
     }
     if (retryDryRun) s.retry = s.incident;
     s.recovery = null;
@@ -399,14 +401,13 @@ function stepZero(s: MachineState, { at }: Sample, cfg: MachineConfig, effects: 
 
 function startAttempt(s: MachineState, at: number, cfg: MachineConfig, effects: Effect[]): void {
   if (s.incident) s.incident.attempts += 1;
-  s.recovery = { step: 'cut', needsProof: false, cuts: 0, offSince: null, onSince: null, aliveSince: null };
+  s.recovery = { step: 'cut', needsProof: false, cutSince: at, offSince: null, onSince: null, aliveSince: null };
   enter(s, 'RECOVERING', at);
   emitIncident(s, effects);
   cut(s, at, cfg, effects);
 }
 
 function cut(s: MachineState, at: number, cfg: MachineConfig, effects: Effect[]): void {
-  if (s.recovery) s.recovery.cuts = (s.recovery.cuts ?? 0) + 1;
   s.failsafeAt = cfg.failsafeMs === null ? null : at + cfg.failsafeMs;
   effects.push({ type: 'switch', on: false });
 }
@@ -439,11 +440,12 @@ function stepRecovery(
         s.incident = null;
         enter(s, 'UNKNOWN', at);
         stepAlive(s, sample, cfg, effects);
-      } else if (r.cuts >= MAX_CUT_COMMANDS) {
+      } else if (!r.needsProof && at - r.cutSince >= GIVE_UP_CUT_MS) {
         // Either the plug refuses, or something else keeps switching it back on.
         finish(s, 'failed', 'cut_failed', effects);
         enter(s, 'DEAD_CONFIRMED', at);
       } else if (!r.needsProof || provenDead(s, at, cfg)) {
+        if (r.needsProof) r.cutSince = at;
         r.needsProof = false;
         clearZero(s);
         cut(s, at, cfg, effects);

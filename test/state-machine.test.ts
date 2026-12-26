@@ -332,21 +332,33 @@ test('a gap interrupts the proof that a recovery worked', () => {
   assert.equal(rig.state.phase, 'RECOVERING');
 });
 
-test('state saved by an older version: its arming does not count, and deaths are still found', () => {
-  const { armedWatts, zeroCount, standbyProven, retry, probation, failsafeAt, ...old } = armed().state;
+test('state saved by an older version: its arming does not count', () => {
+  const { probation, ...old } = armed().state;
   const rig = armed();
   rig.state = resume(old, false, rig.at).state;
   rig.feed(60, 0);
   assert.deepEqual(rig.switches, []);
-  rig.feed(49 * 60, 2).feed(5, 86).feed(40, 2).feed(2.25, 0);
+  rig.feed(40, 2).feed(5, 86);
+  assert.equal(rig.state.armedAt, null, 'needs 48 powered hours too');
+  rig.feed(48 * 60, 2).feed(5, 86).feed(40, 2).feed(2.25, 0);
   assert.deepEqual(rig.switches, [false]);
 });
 
-test('state saved by an older version: a cut it ordered is dropped', () => {
+test('state saved by an older version: missing counters are filled in', () => {
+  const { zeroCount, ...old } = armed().state;
+  assert.equal(resume(old, false, 0).state.zeroCount, 0);
+});
+
+test('state saved by an older version: a cut it ordered is not repeated, but is finished', () => {
   const { probation, ...old } = died().state;
-  const { state, effects } = resume(old, false, 0);
-  assert.equal(state.recovery, null);
-  assert.deepEqual(effects.map((e) => e.type), ['incident']);
+  const ignored = died();
+  ignored.state = resume(old, false, ignored.at).state;
+  ignored.feed(60, 0);
+  assert.deepEqual(ignored.switches, [false], 'only the one from before');
+  const obeyed = died();
+  obeyed.state = resume(old, false, obeyed.at).state;
+  obeyed.feed(5.25, 0, false);
+  assert.deepEqual(obeyed.switches, [false, true]);
 });
 
 test('a TV that dies every week is revived every week', () => {
@@ -435,6 +447,15 @@ test('a plug that is always switched back on: gives up', () => {
   const rig = died().feed(24 * 60, 0);
   assert.equal(rig.switches.length, 40);
   assert.deepEqual(rig.events, ['death', 'cut_failed']);
+});
+
+test('a plug that refuses for a minute is not given up on, however fast we poll', () => {
+  const rig = armed();
+  for (let i = 0; i < 200; i++) {
+    rig.sample(0);
+    rig.at -= 14_000;
+  }
+  assert.equal(rig.state.phase, 'RECOVERING');
 });
 
 test('a clock set back does not postpone trust', () => {
