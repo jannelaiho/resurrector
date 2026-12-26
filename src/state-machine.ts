@@ -24,6 +24,8 @@ export type Outcome =
   | 'self_recovered' // came back before we managed to cut the power
   | 'interrupted' // the plug was switched off while we were checking the result
   | 'dry_run'
+  | 'left_off' // the plug was switched off, and stays off until a person switches it on
+  | 'waiting' // dead, and to be revived when enough time has passed since the last cut
   | 'too_soon'; // at 0 W again too soon after a power cut to be sure that it is dead
 
 /** All times are epoch milliseconds. */
@@ -86,6 +88,8 @@ export interface MachineState {
    * from being cut over and over, however it got armed.
    */
   probation: number | null;
+  /** When "off" was last sent. */
+  lastCutAt: number | null;
   /** When the plug's failsafe timer from our last "off" is due, while it may still be running. */
   failsafeAt: number | null;
 }
@@ -112,6 +116,15 @@ export interface MachineConfig {
   maxAttempts: number;
   /** How long a device must stay above 0 W after a cut before it may be cut again. */
   trustAfterMs: number;
+  /**
+   * The owner says that healthy standby is never 0 W. Then 0 W is proof enough by
+   * itself, and only the time between cuts is limited. Without it, a device that
+   * dies in every standby can't be told apart from one whose standby is 0 W.
+   */
+  standbyNeverZero: boolean;
+  minBetweenCutsMs: number;
+  /** After a cut, leave it to a person to switch the plug back on. */
+  manualPowerBack: boolean;
   dryRun: boolean;
 }
 
@@ -123,7 +136,8 @@ export type NotifyEvent =
   | 'interrupted'
   | 'not_armed'
   | 'abandoned'
-  | 'cut_failed';
+  | 'cut_failed'
+  | 'switched_on_early';
 
 export type Effect =
   | { type: 'switch'; on: boolean }
@@ -162,6 +176,7 @@ export function initialState(at: number): MachineState {
     incident: null,
     retry: null,
     probation: null,
+    lastCutAt: null,
     failsafeAt: null,
   };
 }
@@ -379,6 +394,14 @@ function stepZero(s: MachineState, { at }: Sample, cfg: MachineConfig, effects: 
   if (s.incident) {
     enter(s, 'DEAD_CONFIRMED', at);
     if (s.probation !== null) s.probation = 0;
+    const { outcome } = s.incident;
+    const mayRetry =
+      cfg.standbyNeverZero && !cfg.dryRun && (outcome === 'waiting' || outcome === 'too_soon');
+    if (mayRetry && provenDead(s, at, cfg) && (cfg.manualPowerBack || cutAllowed(s, at, cfg))) {
+      clearZero(s);
+      s.incident.outcome = 'recovering';
+      startAttempt(s, at, cfg, effects);
+    }
     return;
   }
 
@@ -387,9 +410,9 @@ function stepZero(s: MachineState, { at }: Sample, cfg: MachineConfig, effects: 
 
   // A device whose healthy standby is 0 W looks exactly like a dead one. Until
   // this one has shown a non-zero standby, 0 W proves nothing.
-  const trusted = s.probation === null;
-  if (!trusted) s.probation = 0;
-  if (s.armedAt === null) {
+  const trusted = s.probation === null || cfg.standbyNeverZero;
+  if (s.probation !== null) s.probation = 0;
+  if (s.armedAt === null && !cfg.standbyNeverZero) {
     if (!s.unarmedNotified) {
       s.unarmedNotified = true;
       emitNotify(s, 'not_armed', effects);
@@ -417,6 +440,10 @@ function stepZero(s: MachineState, { at }: Sample, cfg: MachineConfig, effects: 
     if (!cfg.dryRun) disarm(s);
     enter(s, 'DEAD_CONFIRMED', at);
     emitIncident(s, effects);
+  } else if (cfg.standbyNeverZero && !cfg.manualPowerBack && !cutAllowed(s, at, cfg)) {
+    s.incident.outcome = 'waiting';
+    enter(s, 'DEAD_CONFIRMED', at);
+    emitIncident(s, effects);
   } else {
     s.probation = 0;
     startAttempt(s, at, cfg, effects);
@@ -424,8 +451,17 @@ function stepZero(s: MachineState, { at }: Sample, cfg: MachineConfig, effects: 
   emitNotify(s, 'death', effects);
 }
 
+function cutAllowed(s: MachineState, at: number, cfg: MachineConfig): boolean {
+  // A cut in the future means that the clock was set back.
+  if (s.lastCutAt !== null && s.lastCutAt > at) s.lastCutAt = at;
+  return s.lastCutAt === null || at - s.lastCutAt >= cfg.minBetweenCutsMs;
+}
+
 function startAttempt(s: MachineState, at: number, cfg: MachineConfig, effects: Effect[]): void {
-  if (s.incident) s.incident.attempts += 1;
+  if (s.incident) {
+    s.incident.attempts += 1;
+    if (cfg.manualPowerBack) s.incident.outcome = 'left_off';
+  }
   s.recovery = { step: 'cut', needsProof: false, offSince: null, onSince: null, aliveSince: null };
   enter(s, 'RECOVERING', at);
   emitIncident(s, effects);
@@ -434,6 +470,7 @@ function startAttempt(s: MachineState, at: number, cfg: MachineConfig, effects: 
 
 function cut(s: MachineState, at: number, cfg: MachineConfig, effects: Effect[]): void {
   if (s.recovery) s.recovery.cuts = (s.recovery.cuts ?? 0) + 1;
+  s.lastCutAt = at;
   s.failsafeAt = cfg.failsafeMs === null ? null : at + cfg.failsafeMs;
   effects.push({ type: 'switch', on: false });
 }
@@ -491,7 +528,8 @@ function stepRecovery(
       }
       // Guard against the clock having been set back.
       if (r.offSince === null || r.offSince > at) r.offSince = at;
-      if (at - r.offSince >= cfg.offMs) effects.push({ type: 'switch', on: true });
+      if (!cfg.manualPowerBack && at - r.offSince >= cfg.offMs)
+        effects.push({ type: 'switch', on: true });
       return;
 
     case 'verify':
@@ -515,6 +553,12 @@ function stepRecovery(
       r.aliveSince = null;
       if (r.onSince === null || r.onSince > at) r.onSince = at;
       if (at - r.onSince < cfg.verifyMs) return;
+      if (cfg.manualPowerBack) {
+        const early = r.offSince !== null && r.onSince - r.offSince < cfg.offMs;
+        finish(s, 'failed', early ? 'switched_on_early' : 'failed', effects);
+        enter(s, 'DEAD_CONFIRMED', at);
+        return;
+      }
       if (s.incident && s.incident.attempts < cfg.maxAttempts) {
         startAttempt(s, at, cfg, effects);
         return;

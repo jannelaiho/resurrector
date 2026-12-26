@@ -4,12 +4,13 @@ import { parse } from 'yaml';
 import { REQUEST_TIMEOUT_SECONDS } from './shelly.ts';
 import type { MachineConfig } from './state-machine.ts';
 
+export type PowerBack = 'auto' | 'manual';
 export type NotifyFormat = 'json' | 'text' | 'discord';
 
 export interface Config {
   device: string;
   plug: { host: string; switchId: number; password: string | null };
-  thresholds: { deadBelowWatts: number; onAboveWatts: number };
+  thresholds: { deadBelowWatts: number; onAboveWatts: number; standbyNeverZero: boolean };
   timing: {
     pollSeconds: number;
     deadForSeconds: number;
@@ -18,7 +19,13 @@ export interface Config {
     settleSeconds: number;
     armAfterSeconds: number;
   };
-  recovery: { maxAttempts: number; trustAfterHours: number; failsafe: boolean };
+  recovery: {
+    maxAttempts: number;
+    powerBack: PowerBack;
+    hoursBetweenCuts: number;
+    trustAfterHours: number;
+    failsafe: boolean;
+  };
   notify: { url: string; format: NotifyFormat } | null;
   database: string;
   traceDays: number;
@@ -122,6 +129,7 @@ export function parseConfig(text: string, baseDir: string, env: NodeJS.ProcessEn
     thresholds: {
       deadBelowWatts: thresholds.number('deadBelowWatts', 0.5, 0.01),
       onAboveWatts: thresholds.number('onAboveWatts', 15, 0.01),
+      standbyNeverZero: thresholds.boolean('standbyNeverZero', false),
     },
     timing: {
       pollSeconds: timing.number('pollSeconds', 15, 1),
@@ -133,6 +141,8 @@ export function parseConfig(text: string, baseDir: string, env: NodeJS.ProcessEn
     },
     recovery: {
       maxAttempts: recovery.number('maxAttempts', 1, 1, true),
+      powerBack: 'auto',
+      hoursBetweenCuts: recovery.number('hoursBetweenCuts', 2, 0.5),
       trustAfterHours: recovery.number('trustAfterHours', 48, 1),
       failsafe: recovery.boolean('failsafe', true),
     },
@@ -147,6 +157,19 @@ export function parseConfig(text: string, baseDir: string, env: NodeJS.ProcessEn
   if (!/^[A-Za-z0-9.\-]+(:\d+)?$/.test(config.plug.host)) {
     throw new ConfigError('plug.host must be an IP address or hostname, without http://');
   }
+  const powerBack = recovery.string('powerBack', 'auto');
+  if (powerBack !== 'auto' && powerBack !== 'manual') {
+    throw new ConfigError('recovery.powerBack must be auto or manual');
+  }
+  if (powerBack === 'manual') {
+    if (!config.thresholds.standbyNeverZero) {
+      throw new ConfigError('recovery.powerBack: manual needs thresholds.standbyNeverZero: true');
+    }
+    // The plug must not switch itself back on.
+    config.recovery.failsafe = false;
+  }
+  config.recovery.powerBack = powerBack;
+
   if (config.thresholds.onAboveWatts <= config.thresholds.deadBelowWatts) {
     throw new ConfigError('thresholds.onAboveWatts must be higher than thresholds.deadBelowWatts');
   }
@@ -203,6 +226,9 @@ export function machineConfig(c: Config, dryRun: boolean): MachineConfig {
       Math.min(c.timing.pollSeconds * 3 + REQUEST_TIMEOUT_SECONDS * 2 + 5, c.timing.deadForSeconds),
     failsafeMs: c.recovery.failsafe ? 1000 * (c.timing.offSeconds + FAILSAFE_MARGIN_SECONDS) : null,
     maxAttempts: c.recovery.maxAttempts,
+    standbyNeverZero: c.thresholds.standbyNeverZero,
+    manualPowerBack: c.recovery.powerBack === 'manual',
+    minBetweenCutsMs: c.recovery.hoursBetweenCuts * 60 * 60 * 1000,
     trustAfterMs: c.recovery.trustAfterHours * 60 * 60 * 1000,
     dryRun,
   };

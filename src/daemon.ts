@@ -78,7 +78,7 @@ export class Daemon {
       `watching ${config.device} at ${config.plug.host} every ${config.timing.pollSeconds}s` +
         (this.#dryRun ? ' (dry run: the plug will never be switched)' : ''),
     );
-    if (this.#state.armedAt === null) {
+    if (this.#state.armedAt === null && !config.thresholds.standbyNeverZero) {
       this.#print(
         'not armed yet: 0 W is not trusted to mean dead until the device has proven that its standby is normally above 0 W',
       );
@@ -90,8 +90,10 @@ export class Daemon {
     if (this.#state.recovery && !this.#dryRun) {
       this.#print(
         'WARNING: stopped during a recovery, so the plug may be off. ' +
-          (config.recovery.failsafe ? 'It should switch itself back on. ' : '') +
-          'Starting again also finishes the recovery.',
+          (config.recovery.powerBack === 'manual'
+            ? 'Switch it on when you want to use the device.'
+            : (config.recovery.failsafe ? 'It should switch itself back on. ' : '') +
+              'Starting again also finishes the recovery.'),
       );
     }
     await Promise.race([this.settled(), new Promise((r) => setTimeout(r, 5_000).unref())]);

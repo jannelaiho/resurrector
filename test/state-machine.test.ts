@@ -568,3 +568,169 @@ test('switched off by a person before the failsafe timer is due: stays off', () 
   assert.deepEqual(rig.switches, [false, true]);
   assert.equal(rig.state.phase, 'PLUG_OFF');
 });
+
+/** Two weeks of a TV that is watched every evening and dies `afterMinutes` into every standby. */
+function diesInEveryStandby(afterMinutes: number, cfg: Partial<typeof base>) {
+  const rig = new Rig(cfg);
+  let output = true;
+  let dead = false;
+  let standby = 0;
+  let deadSamples = 0;
+  const cutAt: number[] = [];
+  for (let i = 0; i < 14 * 24 * 60 * 4; i++) {
+    const hour = (i / 240) % 24;
+    const on: boolean = output && !dead && hour >= 18 && hour < 22;
+    if (on) standby = 0;
+    else if (output && !dead && ++standby > afterMinutes * 4) dead = true;
+    if (dead) deadSamples += 1;
+    for (const e of rig.sample(!output || dead ? 0 : on ? 86 : 2, output)) {
+      if (e.type !== 'switch') continue;
+      if (!e.on) cutAt.push(rig.at);
+      if (e.on && !output) {
+        dead = false;
+        standby = 0;
+      }
+      output = e.on;
+    }
+  }
+  return { rig, cutAt, deadSamples };
+}
+
+for (const minutes of [5, 45, 115, 300, 600]) {
+  test(`a TV that dies ${minutes} min into every standby is revived every time`, () => {
+    const { rig, cutAt, deadSamples } = diesInEveryStandby(minutes, { standbyNeverZero: true });
+    const count = (event: string) => rig.events.filter((e) => e === event).length;
+    assert.ok(cutAt.length >= 14);
+    assert.ok(count('death') - count('recovered') <= 1);
+    assert.ok(!rig.events.includes('failed'));
+    for (let i = 1; i < cutAt.length; i++) assert.ok(cutAt[i]! - cutAt[i - 1]! >= 120 * MIN);
+    // Dead for two hours at most, and for only minutes if it lasts longer than that.
+    const perDeath = deadSamples / 4 / count('death');
+    assert.ok(perDeath <= (minutes >= 115 ? 10 : 125), `dead for ${perDeath} min on average`);
+  });
+}
+
+test('standbyNeverZero: a TV that stays dead after a cut is not cut again', () => {
+  const rig = new Rig({ standbyNeverZero: true })
+    .feed(2.25, 0)
+    .feed(5.25, 0, false)
+    .feed(7 * 24 * 60, 0);
+  assert.deepEqual(rig.switches, [false, true]);
+  assert.deepEqual(rig.events, ['death', 'failed']);
+});
+
+test('standbyNeverZero: a death that waits is one incident, and a TV that wakes meanwhile is not cut', () => {
+  const again = () =>
+    new Rig({ standbyNeverZero: true }).feed(2.25, 0).feed(5.25, 0, false).feed(10, 2).feed(10, 0);
+  const waiting = again();
+  assert.equal(waiting.lastIncident!.outcome, 'waiting');
+  const { detectedAt } = waiting.lastIncident!;
+  waiting.feed(100, 0);
+  assert.equal(waiting.lastIncident!.outcome, 'recovering');
+  assert.equal(waiting.lastIncident!.detectedAt, detectedAt);
+  const woken = again().feed(10, 86).feed(180, 2);
+  assert.deepEqual(woken.switches, [false, true]);
+  assert.notEqual(woken.lastIncident!.revivedAt, null);
+});
+
+test('standbyNeverZero: a waiting death needs fresh proof after a gap', () => {
+  const rig = new Rig({ standbyNeverZero: true })
+    .feed(2.25, 0)
+    .feed(5.25, 0, false)
+    .feed(10, 2)
+    .feed(10, 0);
+  rig.at += 180 * MIN;
+  rig.sample(0);
+  assert.deepEqual(rig.switches, [false, true]);
+  rig.feed(2, 0);
+  assert.deepEqual(rig.switches, [false, true, false]);
+});
+
+test('standbyNeverZero: a clock set back delays a cut by the minimum time at most', () => {
+  const rig = new Rig({ standbyNeverZero: true }).feed(2.25, 0).feed(5.25, 0, false).feed(10, 2);
+  rig.at -= 365 * 24 * 60 * MIN;
+  rig.feed(115, 0);
+  assert.deepEqual(rig.switches, [false, true]);
+  rig.feed(10, 0);
+  assert.deepEqual(rig.switches.slice(0, 3), [false, true, false]);
+});
+
+test('standbyNeverZero: a dry run logs every death and never switches', () => {
+  const rig = new Rig({ standbyNeverZero: true, dryRun: true });
+  for (let i = 0; i < 5; i++) rig.feed(60, 2).feed(300, 0);
+  assert.deepEqual(rig.switches, []);
+  assert.deepEqual(rig.events, ['death', 'death', 'death', 'death', 'death']);
+});
+
+test('turning standbyNeverZero on revives a TV that was left dead', () => {
+  const rig = died()
+    .feed(5.25, 0, false)
+    .feed(24 * 60, 2)
+    .feed(10, 0);
+  assert.equal(rig.lastIncident!.outcome, 'too_soon');
+  rig.cfg = { ...base, standbyNeverZero: true };
+  rig.feed(3, 0);
+  assert.equal(rig.state.phase, 'RECOVERING');
+});
+
+const manual = { standbyNeverZero: true, manualPowerBack: true, failsafeMs: null };
+
+test('manual: the plug stays off until a person switches it on', () => {
+  const rig = new Rig(manual)
+    .feed(20, 2)
+    .feed(2.25, 0)
+    .feed(20 * 60, 0, false);
+  assert.deepEqual(rig.switches, [false]);
+  assert.equal(rig.lastIncident!.outcome, 'left_off');
+  rig.feed(5, 2);
+  assert.deepEqual(rig.switches, [false]);
+  assert.deepEqual(rig.events, ['death', 'recovered']);
+  assert.equal(rig.state.phase, 'STANDBY');
+});
+
+test('manual: it dies again soon after being switched on, and is switched off again', () => {
+  const rig = new Rig(manual);
+  for (let i = 0; i < 5; i++) rig.feed(20, 2).feed(2.25, 0).feed(30, 0, false);
+  assert.deepEqual(rig.switches, [false, false, false, false, false]);
+  assert.equal(rig.events.filter((e) => e === 'death').length, 5);
+});
+
+test('manual: switched on too soon and still dead says so once, and is not cut again', () => {
+  const rig = new Rig(manual)
+    .feed(20, 2)
+    .feed(2.25, 0)
+    .feed(2, 0, false)
+    .feed(24 * 60, 0);
+  assert.deepEqual(rig.switches, [false]);
+  assert.deepEqual(rig.events, ['death', 'switched_on_early']);
+  // The person switches it off for long enough, and on again.
+  rig.feed(6, 0, false).feed(5, 2);
+  assert.equal(rig.state.phase, 'STANDBY');
+  assert.notEqual(rig.lastIncident!.revivedAt, null);
+  assert.deepEqual(rig.switches, [false]);
+});
+
+test('manual: switched on too soon but alive is a recovery', () => {
+  const rig = new Rig(manual).feed(20, 2).feed(2.25, 0).feed(1, 0, false).feed(5, 86);
+  assert.deepEqual(rig.events, ['death', 'recovered']);
+});
+
+test('manual: still dead after a full cut is a failure, whatever maxAttempts says', () => {
+  const rig = new Rig({ ...manual, maxAttempts: 3 }).feed(2.25, 0).feed(60, 0, false).feed(60, 0);
+  assert.deepEqual(rig.switches, [false]);
+  assert.deepEqual(rig.events, ['death', 'failed']);
+});
+
+test('manual: a gap or restart while the plug is off does not switch it on', () => {
+  const rig = new Rig(manual).feed(2.25, 0).feed(10, 0, false);
+  rig.at += 8 * 60 * MIN;
+  rig.state = resume(JSON.parse(JSON.stringify(rig.state)), false, rig.at).state;
+  rig.feed(60, 0, false);
+  assert.deepEqual(rig.switches, [false]);
+  rig.feed(5, 2);
+  assert.equal(rig.state.phase, 'STANDBY');
+});
+
+test('manual: "off" is still repeated until the plug obeys', () => {
+  assert.deepEqual(new Rig(manual).feed(2.5, 0).switches, [false, false]);
+});

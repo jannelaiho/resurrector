@@ -19,6 +19,16 @@ test('JSON works too, and the environment wins for the password', () => {
   assert.equal(c.plug.password, 'b');
 });
 
+test('manual power-back turns the failsafe off, so the plug stays off', () => {
+  const c = parseConfig(
+    'plug: { host: p }\nthresholds: { standbyNeverZero: true }\nrecovery: { powerBack: manual }',
+    '/',
+  );
+  assert.equal(c.recovery.failsafe, false);
+  assert.equal(machineConfig(c, false).failsafeMs, null);
+  assert.equal(machineConfig(c, false).manualPowerBack, true);
+});
+
 test('the allowed gap covers two timed-out polls, but is never longer than the proof', () => {
   const gap = (yaml: string) =>
     machineConfig(parseConfig(`plug: { host: p }\n${yaml}`, '/'), false).maxGapMs;
@@ -43,6 +53,8 @@ for (const [yaml, message] of [
   ['plug: { host: p }\nnotify: { url: nope }', /notify.url/],
   ['plug: { host: p }\nnotify: { url: "http://x", format: xml }', /notify.format/],
   ['plug: { host: p }\nnotify: { url: "http://me:pw@x/" }', /username or password/],
+  ['plug: { host: p }\nrecovery: { powerBack: manual }', /needs thresholds.standbyNeverZero/],
+  ['plug: { host: p }\nrecovery: { powerBack: never }', /auto or manual/],
   ['plug: [1]', /plug must be a mapping/],
   ['plug: {', /not valid YAML/],
 ] as const) {

@@ -219,6 +219,30 @@ test('an "off" that was refused before the database failed is tried again afterw
   assert.equal(store.incidents()[0]!.outcome, 'recovered');
 });
 
+test('manual power-back: the plug itself does not switch on, and a person can', async (t) => {
+  const { fake, store, events, start, run } = await setup(
+    t,
+    'thresholds: { standbyNeverZero: true }\nrecovery: { powerBack: manual }',
+  );
+  const daemon = start();
+  await run(daemon, 20);
+  fake.dead = true;
+  await run(daemon, 60);
+  assert.equal(fake.output, false);
+  assert.deepEqual(
+    fake.switchCalls.map((c) => [c.on, c.toggle_after]),
+    [[false, undefined]],
+  );
+  assert.equal(store.incidents()[0]!.outcome, 'left_off');
+  await run(start(), 10);
+  assert.equal(fake.output, false);
+  fake.set(true);
+  await run(start(), 5);
+  assert.equal(fake.switchCalls.length, 1);
+  assert.deepEqual(events, ['death', 'recovered']);
+  assert.equal(store.incidents()[0]!.outcome, 'recovered');
+});
+
 test('digest authentication', async (t) => {
   const fake = new FakePlug();
   fake.password = 'secret';

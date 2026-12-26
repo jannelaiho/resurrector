@@ -1,8 +1,8 @@
 # TV Resurrector
 
-My LG OLED dies in standby about once a week. Red light, then nothing: remote
+My LG OLED dies every time I leave it in standby. Red light, then nothing: remote
 dead, button dead. Five minutes unplugged brings it back. So I taught a €24
-smart plug to notice and do it for me.
+smart plug to notice and unplug it for me.
 
 Ordinary power watchdogs assume a device should always draw plenty of power.
 A TV should not: healthy standby is about 2 W. Death is 0 W while the plug is on.
@@ -66,6 +66,21 @@ file starts in dry-run mode).
   the start; until then, 0 W is reported once more and not logged.
   This is there for devices whose healthy standby is 0 W, which this tool cannot
   help. It also means a TV that dies twice in two days needs you the second time.
+- **If you know that standby is never 0 W, say so.** Set
+  `thresholds.standbyNeverZero: true` and both rules above are skipped, so every death
+  is followed by a power cut. A TV that dies in every standby needs this setting,
+  because its power draw alone looks just like that of a healthy device that sinks to
+  0 W. Run `check` with the device in healthy standby first. If you are wrong, a
+  healthy device loses power after being switched off.
+- **You choose when the power comes back.** With that setting there are two ways:
+  - `recovery.powerBack: manual` keeps the plug off after a death until you switch it on,
+    for example from your phone. This suits a TV that would only die again before you
+    want it. Leave it off for five minutes first. If you are too quick and the TV
+    stays dead, you get a message.
+  - `recovery.powerBack: auto`, the default, brings the device back at once. There are at
+    least two hours between cuts, and a device that dies sooner waits for its turn.
+- **It doesn't insist.** If a power cut doesn't bring the device back, you get a
+  message and the plug is left on.
 - **It leaves your plug alone.** If you switch the plug off, it stays off. The one
   exception is while a recovery is unfinished, when it can't tell your "off" from its own.
 - **It survives a restart.** A recovery interrupted by a crash or reboot is
@@ -90,6 +105,7 @@ typo can't silently fall back to a default.
 | `plug.password` | | Or set `RESURRECTOR_PLUG_PASSWORD` |
 | `thresholds.deadBelowWatts` | `0.5` | Below this counts as dead |
 | `thresholds.onAboveWatts` | `15` | From this up counts as on |
+| `thresholds.standbyNeverZero` | `false` | You know that healthy standby draws power, so 0 W always means dead |
 | `timing.pollSeconds` | `15` | At most 60 |
 | `timing.deadForSeconds` | `120` | How long 0 W must last |
 | `timing.offSeconds` | `300` | How long the power is cut |
@@ -97,8 +113,10 @@ typo can't silently fall back to a default.
 | `timing.settleSeconds` | `60` | How long a new state must last to count |
 | `timing.armAfterSeconds` | `1800` | How long the proving standby must last |
 | `recovery.maxAttempts` | `1` | Power-cycles per death. Up to four times as many if the plug loses contact during each |
-| `recovery.trustAfterHours` | `48` | Hours of drawing power needed before another cut |
-| `recovery.failsafe` | `true` | See above |
+| `recovery.powerBack` | `auto` | `manual` leaves the plug off after a death until you switch it on. Needs `standbyNeverZero` |
+| `recovery.hoursBetweenCuts` | `2` | Shortest time between automatic cuts with `standbyNeverZero` |
+| `recovery.trustAfterHours` | `48` | Hours of drawing power needed before another cut without `standbyNeverZero` |
+| `recovery.failsafe` | `true` | See above. Never used with `powerBack: manual` |
 | `notify.url`, `notify.format` | | Webhook, see below |
 | `database` | `resurrector.db` | Relative to the config file |
 | `traceDays` | `14` | How long watt samples are kept |

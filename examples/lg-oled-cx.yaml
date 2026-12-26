@@ -8,6 +8,7 @@ plug:
 thresholds:
   deadBelowWatts: 0.5 # healthy standby is about 2 W
   onAboveWatts: 15 # watching TV is about 86 W
+  standbyNeverZero: true # 0 W always means dead. Run "check" with the TV in standby to be sure
 
 timing:
   pollSeconds: 15
@@ -17,7 +18,9 @@ timing:
 
 recovery:
   maxAttempts: 1
-  trustAfterHours: 48
+  # This TV dies within half an hour of every standby. Reviving it at once would
+  # only let it die again, so the plug stays off until someone wants to watch.
+  powerBack: manual
 
 # notify:
 #   url: https://ntfy.sh/pick-a-long-random-topic
