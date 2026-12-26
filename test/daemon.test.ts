@@ -19,6 +19,7 @@ async function setup(t: TestContext, yaml = '') {
   const config = parseConfig(`plug: { host: "${host}" }\ndevice: TV\n${yaml}`, '/');
   const store = new Store(':memory:', 'TV');
   const events: string[] = [];
+  const texts: string[] = [];
   const start = (dryRun = false) =>
     new Daemon({
       plug: new ShellyPlug(config.plug),
@@ -27,7 +28,10 @@ async function setup(t: TestContext, yaml = '') {
       dryRun,
       now: () => fake.now,
       print: () => {},
-      notify: async (n) => void events.push(n.event),
+      notify: async (n, text) => {
+        events.push(n.event);
+        texts.push(text);
+      },
     });
   const run = async (daemon: Daemon, minutes: number) => {
     for (let i = 0; i < minutes * 4; i++) {
@@ -43,7 +47,7 @@ async function setup(t: TestContext, yaml = '') {
     fake.aliveWatts = 2;
     await run(daemon, 60);
   };
-  return { fake, store, events, start, run, evening, config };
+  return { fake, store, events, texts, start, run, evening, config };
 }
 
 test('end to end: TV dies in standby and is brought back', async (t) => {
@@ -163,6 +167,53 @@ test('an unreachable plug is reported once, and again when it is back', async (t
   fake.broken = false;
   await run(daemon, 5);
   assert.deepEqual(events, ['unreachable', 'reachable']);
+});
+
+test('an unreachable plug is reported after 30 minutes, with how long it was away', async (t) => {
+  const { fake, events, texts, start, run, evening } = await setup(t);
+  const daemon = start();
+  await evening(daemon);
+  fake.broken = true;
+  await run(daemon, 30);
+  assert.deepEqual(events, []);
+  await run(daemon, 1);
+  assert.deepEqual(events, ['unreachable']);
+  assert.match(texts[0]!, /has not answered for 30m/);
+  await run(daemon, 59);
+  fake.broken = false;
+  await run(daemon, 30);
+  assert.deepEqual(events, ['unreachable', 'reachable']);
+  assert.match(texts[1]!, /answering again after 1h 30m/);
+  assert.deepEqual(fake.switchCalls, []);
+});
+
+test('short gaps send nothing, and are not added together', async (t) => {
+  const { fake, events, start, run, evening } = await setup(t);
+  const daemon = start();
+  await evening(daemon);
+  for (let i = 0; i < 3; i++) {
+    fake.broken = true;
+    await run(daemon, 29);
+    fake.broken = false;
+    await run(daemon, 1);
+  }
+  assert.deepEqual(events, []);
+  assert.deepEqual(fake.switchCalls, []);
+});
+
+test('a TV that dies while the plug is away is cut only after new proof', async (t) => {
+  const { fake, events, start, run, evening } = await setup(t);
+  const daemon = start();
+  await evening(daemon);
+  fake.broken = true;
+  fake.dead = true;
+  await run(daemon, 60);
+  fake.broken = false;
+  await run(daemon, 1);
+  assert.deepEqual(events, ['unreachable', 'reachable']);
+  assert.deepEqual(fake.switchCalls, []);
+  await run(daemon, 15);
+  assert.deepEqual(events, ['unreachable', 'reachable', 'death', 'recovered']);
 });
 
 test('a database that cannot be written: no power is cut', async (t) => {
