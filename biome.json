@@ -1,0 +1,19 @@
+{
+  "$schema": "https://biomejs.dev/schemas/2.6.12/schema.json",
+  "files": { "includes": ["src/**", "test/**/*.ts", "scripts/**"] },
+  "formatter": {
+    "includes": ["scripts/**", "test/scripts.test.ts"],
+    "indentStyle": "space",
+    "lineWidth": 100
+  },
+  "javascript": { "formatter": { "quoteStyle": "single" } },
+  "assist": { "enabled": false },
+  "linter": {
+    "rules": {
+      "preset": "recommended",
+      "complexity": { "noUselessEscapeInRegex": "warn" },
+      "style": { "noNonNullAssertion": "off" },
+      "suspicious": { "noImplicitAnyLet": "off", "noAssignInExpressions": "off" }
+    }
+  }
+}

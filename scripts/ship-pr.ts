@@ -1,0 +1,36 @@
+import { execFileSync } from 'node:child_process';
+import { parseArgs } from 'node:util';
+import { api, main, pullFacts, pullNumber, refuse } from './github.ts';
+import { closedIssue, gate } from './rules.ts';
+
+// Usage: npm run ship-pr -- N [--dry-run]
+main(() => {
+  const { values, positionals } = parseArgs({
+    allowPositionals: true,
+    options: { 'dry-run': { type: 'boolean' } },
+  });
+  const number = pullNumber(positionals[0]);
+
+  const pr = pullFacts(number);
+  const reasons = gate(pr);
+  if (reasons.length > 0) refuse(`#${number} was not merged.`, reasons);
+  if (values['dry-run']) return console.log(`#${number} may merge. Nothing was done.`);
+
+  if (pr.draft) {
+    try {
+      execFileSync('gh', ['pr', 'ready', String(number)], { stdio: 'pipe' });
+    } catch {
+      api('POST', `pulls/${number}/ccr/ready_for_review`); // where agents have no GraphQL
+    }
+  }
+  // `sha` makes GitHub refuse if someone pushed after the checks above.
+  const merged = api('PUT', `pulls/${number}/merge`, {
+    merge_method: 'squash',
+    sha: pr.head,
+    commit_title: `${pr.title} (#${number})`,
+    commit_message: `Closes #${closedIssue(pr.body)}`,
+  });
+  console.log(
+    `Merged #${number} as ${merged.sha}. Next: file leftovers, report, close the thread.`,
+  );
+});
