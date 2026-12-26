@@ -18,7 +18,7 @@ export interface Config {
     settleSeconds: number;
     armAfterSeconds: number;
   };
-  recovery: { maxAttempts: number; maxPerDay: number; failsafe: boolean };
+  recovery: { maxAttempts: number; trustAfterHours: number; failsafe: boolean };
   notify: { url: string; format: NotifyFormat } | null;
   database: string;
   traceDays: number;
@@ -121,7 +121,7 @@ export function parseConfig(text: string, baseDir: string, env: NodeJS.ProcessEn
     },
     recovery: {
       maxAttempts: recovery.number('maxAttempts', 1, 1, true),
-      maxPerDay: recovery.number('maxPerDay', 3, 1, true),
+      trustAfterHours: recovery.number('trustAfterHours', 48, 1),
       failsafe: recovery.boolean('failsafe', true),
     },
     notify: null,
@@ -188,7 +188,7 @@ export function machineConfig(c: Config, dryRun: boolean): MachineConfig {
       1000 * Math.min(c.timing.pollSeconds * 3 + REQUEST_TIMEOUT_SECONDS * 2 + 5, c.timing.deadForSeconds),
     failsafeMs: c.recovery.failsafe ? 1000 * (c.timing.offSeconds + FAILSAFE_MARGIN_SECONDS) : null,
     maxAttempts: c.recovery.maxAttempts,
-    maxPerDay: c.recovery.maxPerDay,
+    trustAfterMs: c.recovery.trustAfterHours * 60 * 60 * 1000,
     dryRun,
   };
 }

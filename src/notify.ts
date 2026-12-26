@@ -21,7 +21,12 @@ export function describe(n: Notification, offSeconds: number): string {
       const standby = incident && standbyBeforeDeath(incident);
       const died = `${device} died${standby ? ` after ${duration(standby)} in standby` : ''}.`;
       if (incident?.outcome === 'dry_run') return `${died} Dry run, so the plug was left alone.`;
-      if (incident?.outcome === 'rate_limited') return `${died} It has died too often today, so I am leaving it alone.`;
+      if (incident?.outcome === 'too_soon') {
+        return (
+          `${device} is at 0 W again too soon after the last power cut. If it is healthy, that is its normal standby. ` +
+          `If it is dead, it needs a person. ${UNTIL_PROVEN}`
+        );
+      }
       return `${died} Cutting power for ${duration(offSeconds * 1000)}.`;
     }
     case 'recovered':
@@ -37,10 +42,6 @@ export function describe(n: Notification, offSeconds: number): string {
         `${device} draws 0 W. That may be its normal standby, because it has not proven otherwise yet. ` +
         UNTIL_PROVEN
       );
-    case 'relapsed':
-      return `${device} is back at 0 W soon after being revived, so that may be its normal standby. ${UNTIL_PROVEN}`;
-    case 'false_alarm':
-      return `${device} woke up, but not because of the plug. Unless you unplugged it, it may not have been dead. ${UNTIL_PROVEN}`;
     case 'abandoned':
       return `A recovery of ${device} was under way, but this is a dry run. The plug may be off; switch it on yourself.`;
     case 'unreachable':

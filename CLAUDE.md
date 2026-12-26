@@ -5,7 +5,7 @@ standby, and power-cycles it once. It controls mains power to a real TV.
 
 ## Commands
 `npm ci` · `npm run check` (types, tests, build; CI runs the same) ·
-one test: `node --test --test-name-pattern "daily limit" test/state-machine.test.ts`
+one test: `node --test --test-name-pattern "second death" test/state-machine.test.ts`
 
 ## Map
 - `src/state-machine.ts`: the detector. Pure: no clock, network or disk.
