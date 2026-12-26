@@ -135,4 +135,6 @@ tests and build, as CI does. `npm run demo` shows a death and a recovery on a si
 function, and `test/fake-plug.ts` simulates a Shelly with a dying TV behind it. A
 recorded real death is very welcome: see [test/traces](test/traces/README.md).
 
+See [CONTRIBUTING.md](CONTRIBUTING.md) for how to help and how to report a security fault.
+
 MIT licence.

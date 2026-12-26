@@ -8,15 +8,28 @@ One issue, one agent thread, one branch, one pull request.
    `npm run demo` runs the real daemon against a simulated plug, with or without `-- --dry-run`.
 3. **Break it.** Undo the rule your test covers and see the test fail. Write in the pull request
    what you broke.
-4. **Draft pull request.** `npm run open-pr -- --title T --body-file F`. The body follows the
-   [template](../.github/pull_request_template.md).
+4. **Draft pull request.** `npm run open-pr -- --title "fix: say what changed" --body-file F`. The title
+   becomes the commit on `main`: feat, fix, refactor, perf, test, docs, chore, build, ci or revert.
+   The body follows the [template](../.github/pull_request_template.md). Run it again to push more or
+   change the text.
 5. **Independent review**, once CI is green. A fresh agent that had no part in the change runs
    `npm run review-pr -- N`, follows the printed brief, and posts its own verdict. After fixes, the
-   reviewer reads what changed and posts a new one. The author never writes the verdict.
+   reviewer reads what changed and posts a new one. The author never writes the verdict. A verdict
+   names the id of the change, so taking in a newer `main` normally keeps it valid. It needs a new look
+   when `main` changed lines next to yours. The id ignores line numbers, so don't move reviewed lines
+   to a place that looks the same. After solving a conflict by hand, compare the result with both sides.
 6. **Merge.** From an up-to-date `main` (`git switch --detach origin/main`), run
-   `npm run ship-pr -- N`. Never use the merge button. It merges, or says what to do next.
-   Add `--dry-run` to only ask.
+   `npm run ship-pr -- N`. Never use the merge button. It takes in the newest `main`,
+   waits for the checks, merges, and waits for the checks on `main`, or it says what to do next. If it
+   runs out of patience, run it again. Add `--dry-run` to only ask.
 7. **Leftovers** become issues. Report the result and close the thread.
+
+## When main is broken
+
+`main-status.yml` opens the issue "Urgent: CI failed on main" and closes it when CI passes again.
+Until then `ship-pr` merges only a pull request that says `Closes` that issue. Whoever merged last
+mends it, or undoes the change with `git revert` on a new branch. Run a failed download again, never a
+failed test.
 
 ## Who approves what
 

@@ -1,0 +1,38 @@
+name: Main status
+# Keeps one urgent issue open while CI fails on main. ship-pr stops other merges until it closes.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+permissions:
+  issues: write
+  contents: read
+jobs:
+  issue:
+    # A fork's pull request can also come from a branch called main, so look at the event too.
+    if: github.event.workflow_run.event == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          COMMIT: ${{ github.event.workflow_run.head_sha }}
+          RESULT: ${{ github.event.workflow_run.conclusion }}
+          RUN: ${{ github.event.workflow_run.html_url }}
+          TITLE: 'Urgent: CI failed on main'
+        run: |
+          newest=$(gh api "repos/$REPO/commits/main" --jq .sha)
+          if [ "$newest" != "$COMMIT" ]; then
+            echo "A newer commit is on main. Its own run decides."; exit 0
+          fi
+          open=$(gh api "repos/$REPO/issues?state=open&labels=P1&per_page=100" \
+            --jq '[.[] | select(.title == env.TITLE and .user.login == "github-actions[bot]").number][0] // ""')
+          case $RESULT in
+            success)
+              [ -z "$open" ] || gh api -X PATCH "repos/$REPO/issues/$open" -f state=closed --jq .state ;;
+            failure|timed_out|startup_failure)
+              [ -n "$open" ] || gh api -X POST "repos/$REPO/issues" -f title="$TITLE" \
+                -f body="$RUN failed on $COMMIT." -f 'labels[]=bug' -f 'labels[]=P1' --jq .html_url ;;
+            *) echo "The run ended as $RESULT. Nothing to report." ;;
+          esac
