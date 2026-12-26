@@ -36,6 +36,7 @@ npm ci && npm run build
 cp examples/lg-oled-cx.yaml resurrector.yaml   # set plug.host
 
 node dist/cli.js check           # with the TV in standby
+node dist/cli.js test-notify     # if you set notify: a test message arrives
 node dist/cli.js run --dry-run   # logs deaths, never touches the plug
 ```
 
@@ -52,6 +53,7 @@ file starts in dry-run mode).
 | --- | --- |
 | `run [--dry-run]` | Watches the device and revives it |
 | `check [--seconds N]` | Reads the plug and warns about settings or wattages that will cause trouble |
+| `test-notify` | Sends one test message to the webhook and says whether it was accepted |
 | `log [--limit N] [--json]` | Lists deaths, time in standby before each one, and this month against last |
 | `trace ID` | Prints the watts recorded around a death as CSV |
 
@@ -124,7 +126,8 @@ typo can't silently fall back to a default.
 | `traceDays` | `14` | How long watt samples are kept |
 
 `notify.format` is `text` for [ntfy](https://ntfy.sh), `discord` for a Discord
-webhook, or `json` (the default) for Home Assistant and everything else.
+webhook, or `json` (the default) for Home Assistant and everything else. `notify.url`
+must be the final address, because redirects are not followed.
 
 ## Honesty section
 
