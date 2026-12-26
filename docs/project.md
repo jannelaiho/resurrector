@@ -1,13 +1,14 @@
 # About this project
 
-- **Goal:** bring back a TV that dies in standby about once a week, without anyone pulling the plug.
+- **Goal:** bring back a TV that dies when it is left in standby, without anyone pulling the plug.
   It is for owners of such a TV who have a metering smart plug.
-- **First version does:** watch a Shelly plug, recognise death in standby, cut the power for five
-  minutes and check that the TV came back, log each death, and tell you through a webhook.
+- **First version does:** watch a Shelly plug, recognise death in standby, cut the power, bring
+  it back after five minutes or leave that to you, check that the TV came back, log each death,
+  and tell you through a webhook.
 - **It leaves out on purpose:** repairing the TV, cutting its power as a routine, and anything that
   needs a cloud account.
-- **We know it works when:** a real TV that died in standby is back without help, and a healthy one
-  was never cut.
+- **We know it works when:** a real TV that died in standby works again without anyone pulling
+  its plug, and a healthy one was never cut.
 - **Runs on:** an always-on machine with Node 22.18 or newer. It has to install easily on a Raspberry Pi.
 - **Technology:** TypeScript on Node with one dependency, as a local daemon, because it then works
   without a cloud and without giving up the plug's other uses.
@@ -31,3 +32,11 @@
 ## Later decisions
 
 Add a line here: date, decision, reason.
+
+- **27 Dec 2026:** the owner's TV dies within half an hour of every standby. A setting,
+  `thresholds.standbyNeverZero`, lets the person who knows the device vouch for its standby. Power draw
+  alone can't tell such a TV from a healthy one that sinks to 0 W, so the cautious rules stay the
+  default.
+- **27 Dec 2026:** for that TV the plug stays off after a death until a person switches it on
+  (`recovery.powerBack: manual`), by the owner's choice. Reviving it at once would let it die again
+  many times a night. Reviving at once stays the default for devices that die now and then.

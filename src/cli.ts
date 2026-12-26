@@ -76,7 +76,7 @@ async function check(config: Config, seconds: number): Promise<void> {
   if (
     settings.auto_on === true &&
     typeof autoOn === 'number' &&
-    autoOn < config.timing.offSeconds
+    (autoOn < config.timing.offSeconds || config.recovery.powerBack === 'manual')
   ) {
     console.log(
       `WARNING: the plug has auto-on after ${autoOn}s, which will end the power cut early.`,

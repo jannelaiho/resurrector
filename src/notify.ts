@@ -24,6 +24,15 @@ export function describe(n: Notification, offSeconds: number): string {
       const standby = incident && standbyBeforeDeath(incident);
       const died = `${device} died${standby ? ` after ${duration(standby)} in standby` : ''}.`;
       if (incident?.outcome === 'dry_run') return `${died} Dry run, so the plug was left alone.`;
+      if (incident?.outcome === 'left_off') {
+        return (
+          `${died} Switching the plug off, and it stays off. Switch the plug on when you want to use ${device}, ` +
+          `after ${duration(offSeconds * 1000)} at the earliest.`
+        );
+      }
+      if (incident?.outcome === 'waiting') {
+        return `${died} The last power cut was only a short while ago, so the next one has to wait.`;
+      }
       if (incident?.outcome === 'too_soon') {
         return (
           `${device} is at 0 W again, too soon after a recovery to be sure that it is dead. If it is healthy, that is its normal standby. ` +
@@ -36,10 +45,16 @@ export function describe(n: Notification, offSeconds: number): string {
       return `${device} is alive again.`;
     case 'failed':
       return `${device} is still dead after ${incident?.attempts ?? 0} power-cycle(s). It needs a person.`;
+    case 'switched_on_early':
+      return (
+        `${device} is still dead. Its plug was seen off for less than ${duration(offSeconds * 1000)}, ` +
+        `so it may have been switched on too soon. ` +
+        `Switch the plug off, wait ${duration(offSeconds * 1000)}, and switch it on again.`
+      );
     case 'cut_failed':
       return `Could not confirm that the power to ${device} was cut: the plug refuses, is switched back on, or keeps losing contact. ${device} is still dead and needs a person.`;
     case 'self_recovered':
-      return `${device} came back by itself before the power was cut.`;
+      return `${device} is alive again. It came back before the plug was seen off.`;
     case 'interrupted':
       return `The plug for ${device} was switched off during recovery. Leaving it off.`;
     case 'not_armed':
